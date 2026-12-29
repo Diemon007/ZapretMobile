@@ -1,0 +1,54 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Java class files
+*.class
+
+# Generated build output
+.gradle/
+build/
+*/build/
+.kotlin/
+captures/
+
+# Local configuration (SDK path, user local settings)
+local.properties
+
+# Proguard / R8 generated output
+/proguard/
+
+# Log files
+*.log
+
+# Android Studio & IntelliJ IDEA project files
+.idea/
+*.iml
+.navigation/
+
+# Native (NDK / CMake) build output
+.cxx/
+*/.cxx/
+obj/
+
+# Keystore & Signing secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+*.pk8
+
+# OS generated files
+.DS_Store
+.DS_Store?
+ehthumbs.db
+Icon?
+Thumbs.db
+
+# Temporary & backup files
+*~
+*.bak
+*.swp
+.artifacts/

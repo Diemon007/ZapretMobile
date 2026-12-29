@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.ZapretMobile" parent="android:Theme.Material.NoActionBar" />
+</resources>
