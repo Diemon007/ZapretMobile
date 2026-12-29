@@ -30,7 +30,7 @@ object Dbg {
                 if (f.length() > 300_000) {
                     f.writeText(f.readLines().takeLast(500).joinToString("\n") + "\n")
                 }
-                _lines.value = f.readLines().takeLast(14) // хвост прошлого запуска
+                _lines.value = f.readLines().takeLast(200) // хвост прошлого запуска
             }
         }
     }
@@ -39,7 +39,7 @@ object Dbg {
     fun log(tag: String, msg: String) {
         Log.i(tag, msg)
         val line = "${fmt.format(Date())} [$tag] $msg"
-        _lines.update { (it + line).takeLast(14) }
+        _lines.update { (it + line).takeLast(200) }
         runCatching { file?.appendText(line + "\n") }
     }
 }

@@ -16,13 +16,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.zapretmobile.ui.AppsScreen
+import app.zapretmobile.ui.LogsScreen
 import app.zapretmobile.ui.MainScreen
 import app.zapretmobile.ui.Mode
 import app.zapretmobile.ui.SitesScreen
 import app.zapretmobile.ui.TelegramScreen
 import app.zapretmobile.ui.ZapretTheme
 
-enum class Screen { MAIN, APPS, SITES, TELEGRAM }
+enum class Screen { MAIN, APPS, SITES, TELEGRAM, LOGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -62,12 +63,13 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     Screen.MAIN -> MainScreen(
                         running = running,
-                        logLines = lines,
+                        tgRunning = tgRunning,
                         mode = mode,
                         onMode = { Settings.setMode(it); applyIfRunning() },
                         onOpenApps = { screen = Screen.APPS },
                         onOpenSites = { screen = Screen.SITES },
                         onOpenTelegram = { screen = Screen.TELEGRAM },
+                        onOpenLogs = { screen = Screen.LOGS },
                         onToggle = {
                             Dbg.log("UI", "нажатие, running=$running")
                             if (running) stopVpn() else requestStart()
@@ -101,6 +103,13 @@ class MainActivity : ComponentActivity() {
                             { Settings.addSites(mode, it) },
                             { Settings.removeSite(mode, it) },
                             ::closeApps
+                        )
+                    }
+                    Screen.LOGS -> {
+                        BackHandler { screen = Screen.MAIN }
+                        LogsScreen(
+                            logLines = lines,
+                            onBack = { screen = Screen.MAIN }
                         )
                     }
                 }

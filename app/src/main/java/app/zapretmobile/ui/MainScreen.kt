@@ -1,9 +1,10 @@
 package app.zapretmobile.ui
 
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -17,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -30,12 +30,13 @@ private val card = RoundedCornerShape(14.dp)
 @Composable
 fun MainScreen(
     running: Boolean,
-    logLines: List<String>,
+    tgRunning: Boolean,
     mode: Mode,
     onMode: (Mode) -> Unit,
     onOpenApps: () -> Unit,
     onOpenSites: () -> Unit,
     onOpenTelegram: () -> Unit,
+    onOpenLogs: () -> Unit,
     onToggle: () -> Unit
 ) {
     var profile by remember { mutableStateOf("general (ALT)") } // заглушка, профили будут на шаге 7
@@ -44,9 +45,8 @@ fun MainScreen(
         Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            RoundIcon(Icons.Filled.Settings) {}
-            RoundIcon(Icons.AutoMirrored.Filled.Send, onOpenTelegram)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            RoundIcon(Icons.AutoMirrored.Filled.Send, active = tgRunning, onClick = onOpenTelegram)
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -76,14 +76,7 @@ fun MainScreen(
         Spacer(Modifier.height(8.dp))
         WideButton("Менеджер сайтов", onOpenSites)
         Spacer(Modifier.height(8.dp))
-        WideButton("Настройки") {}
-        Spacer(Modifier.height(12.dp))
-        SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Text(
-                logLines.joinToString("\n"),
-                color = TextDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace
-            )
-        }
+        WideButton("Логи", onOpenLogs)
     }
 }
 
@@ -158,10 +151,13 @@ private fun WideButton(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RoundIcon(icon: ImageVector, onClick: () -> Unit) {
+private fun RoundIcon(icon: ImageVector, active: Boolean = true, onClick: () -> Unit) {
+    val borderColor = if (active) Green.copy(alpha = 0.6f) else Stroke
+    val iconTint = if (active) Green else TextDim
     Box(
         Modifier.size(44.dp).clip(CircleShape).background(Panel)
-            .border(1.dp, Green.copy(alpha = 0.6f), CircleShape).clickable(onClick = onClick),
+            .border(1.dp, borderColor, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, null, tint = Green) }
+    ) { Icon(icon, null, tint = iconTint) }
 }
+
