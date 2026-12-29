@@ -104,9 +104,10 @@ class ZapretVpnService : VpnService() {
         }
     }
 
-    /** Параметры ByeDPI в зависимости от режима и списков сайтов. */
+    /** Параметры ByeDPI в зависимости от режима, выбранного профиля и списков сайтов. */
     private fun buildArgs(mode: Mode): List<String> {
-        val base = ByeDpiRunner.YOUTUBE_ARGS
+        val base = Settings.profile.value.args
+        Dbg.log("VPN", "профиль=${Settings.profile.value.name}, аргументов=${base.size}")
         return when (mode) {
             Mode.APPS -> base
             Mode.ALL -> {

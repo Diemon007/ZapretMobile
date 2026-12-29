@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 val running by ZapretVpnService.running.collectAsState()
                 val lines by Dbg.lines.collectAsState()
                 val mode by Settings.mode.collectAsState()
+                val selectedProfile by Settings.profile.collectAsState()
                 val appsOnly by Settings.appsOnly.collectAsState()
                 val appsSkip by Settings.appsSkip.collectAsState()
                 val sitesOnly by Settings.sitesOnly.collectAsState()
@@ -65,6 +66,8 @@ class MainActivity : ComponentActivity() {
                         running = running,
                         tgRunning = tgRunning,
                         mode = mode,
+                        selectedProfile = selectedProfile,
+                        onProfileChange = { Settings.setProfile(it); applyIfRunning() },
                         onMode = { Settings.setMode(it); applyIfRunning() },
                         onOpenApps = { screen = Screen.APPS },
                         onOpenSites = { screen = Screen.SITES },

@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.zapretmobile.BypassProfile
+import app.zapretmobile.BypassProfiles
 
 enum class Mode { ALL, APPS, LISTS }
 
@@ -32,6 +34,8 @@ fun MainScreen(
     running: Boolean,
     tgRunning: Boolean,
     mode: Mode,
+    selectedProfile: BypassProfile,
+    onProfileChange: (BypassProfile) -> Unit,
     onMode: (Mode) -> Unit,
     onOpenApps: () -> Unit,
     onOpenSites: () -> Unit,
@@ -39,8 +43,6 @@ fun MainScreen(
     onOpenLogs: () -> Unit,
     onToggle: () -> Unit
 ) {
-    var profile by remember { mutableStateOf("general (ALT)") } // заглушка, профили будут на шаге 7
-
     Column(
         Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -50,7 +52,7 @@ fun MainScreen(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            if (running) "Включён: $profile" else "Выключен",
+            if (running) "Включён: ${selectedProfile.name}" else "Выключен",
             color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             textAlign = TextAlign.Center
         )
@@ -70,7 +72,7 @@ fun MainScreen(
             color = TextDim, fontSize = 12.sp
         )
         Spacer(Modifier.height(24.dp))
-        ProfileDropdown(profile, listOf("general (ALT)")) { profile = it }
+        ProfileDropdown(selectedProfile, BypassProfiles.all, onProfileChange)
         Spacer(Modifier.height(12.dp))
         WideButton("Приложения", onOpenApps)
         Spacer(Modifier.height(8.dp))
@@ -123,20 +125,57 @@ private fun ModeSwitch(mode: Mode, onChange: (Mode) -> Unit) {
 }
 
 @Composable
-private fun ProfileDropdown(selected: String, items: List<String>, onSelect: (String) -> Unit) {
+private fun ProfileDropdown(
+    selected: BypassProfile,
+    items: List<BypassProfile>,
+    onSelect: (BypassProfile) -> Unit
+) {
     var open by remember { mutableStateOf(false) }
-    Box {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Row(
             Modifier.fillMaxWidth().clip(card).background(Panel)
                 .border(1.dp, Green.copy(alpha = 0.6f), card)
                 .clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(selected, Modifier.weight(1f), color = TextMain)
+            Column(Modifier.weight(1f)) {
+                Text(selected.name, color = TextMain, fontWeight = FontWeight.Medium)
+                Text(selected.description, color = TextDim, fontSize = 11.sp)
+            }
+            Spacer(Modifier.width(8.dp))
             Icon(Icons.Filled.KeyboardArrowDown, null, tint = Green)
         }
-        DropdownMenu(open, { open = false }) {
-            items.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { onSelect(it); open = false }) }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier
+                .width(320.dp)
+                .background(Panel)
+                .border(1.dp, Stroke, RoundedCornerShape(12.dp))
+        ) {
+            items.forEach { prof ->
+                val isSel = prof.id == selected.id
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                prof.name,
+                                color = if (isSel) Green else TextMain,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(prof.description, color = TextDim, fontSize = 11.sp)
+                        }
+                    },
+                    trailingIcon = if (isSel) {
+                        { Icon(Icons.Filled.Check, null, tint = Green) }
+                    } else null,
+                    onClick = {
+                        onSelect(prof)
+                        open = false
+                    },
+                    modifier = Modifier.background(if (isSel) Green.copy(alpha = 0.1f) else Color.Transparent)
+                )
+            }
         }
     }
 }

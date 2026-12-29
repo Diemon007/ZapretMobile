@@ -100,11 +100,15 @@
 * **`ByeDpiRunner.kt`**: Менеджер процесса `ciadpi`.
   * **Запуск бинарника**: Извлекает путь к `libciadpi.so` из `applicationInfo.nativeLibraryDir`. Начиная с Android 10, запуск нативного бинарника через `ProcessBuilder` требует установки `useLegacyPackaging = true` в `build.gradle.kts`.
   * **Формирование аргументов**:
-    * Базовый профиль: `YOUTUBE_ARGS` (`-d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -r1+s -S -a1 ...`).
+    * Выбранный профиль: аргументы текущего активного `BypassProfile` из `Settings.profile`.
     * В режиме `ALL`: если есть сайты-исключения `sitesSkip`, формирует `hosts_skip.txt` и вызывает `withoutHosts()` (добавляет `-H hosts_skip.txt -An` перед профилем).
     * В режиме `LISTS`: формирует `hosts_only.txt` и вызывает `withHosts()` (внедряет `-H hosts_only.txt` перед каждым блоком `--auto` / `-A`).
   * **Отладочный поток**: Запускает `ciadpi` с флагом `-x 1`. Считывает stdout/stderr процесса, фильтрует служебные логи (`isNoise`) и транслирует важные события в `DomainTracker.feed(line)`.
   * **Самодиагностика (`selfTest`)**: Позволяет выполнить тестовое HTTPS-подключение напрямую (`Proxy.NO_PROXY`) и через SOCKS5 (`127.0.0.1:1080`) для сравнения кодов ответа и размера данных.
+
+* **`BypassProfiles.kt`**: Реестр преднастроенных сценариев (профилей) обхода DPI.
+  * Хранит список доступных профилей (`GENERAL_ALT`, `YOUTUBE_DISCORD`, `DISCORD_MEDIA`, `TELEGRAM_DOH`, `SIMPLE_SPLIT`, `FAKE_TLS`) с русскоязычными наименованиями и подробными описаниями назначения.
+  * Профиль по умолчанию — `GENERAL_ALT` (`Основной (General ALT)`).
 
 * **`TgProxyService.kt`**: Фоновая служба `Service` для Telegram-прокси.
   * **Жизненный цикл**: Запускается независимым Foreground Service с уведомлением `NotificationChannel("tgproxy")`.

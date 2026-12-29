@@ -17,12 +17,14 @@ object Settings {
     private var sp: SharedPreferences? = null
 
     private val _mode = MutableStateFlow(Mode.ALL)
+    private val _profile = MutableStateFlow(BypassProfiles.GENERAL_ALT)
     private val _appsOnly = MutableStateFlow<Set<String>>(emptySet())
     private val _appsSkip = MutableStateFlow<Set<String>>(emptySet())
     private val _sitesOnly = MutableStateFlow<List<String>>(emptyList())
     private val _sitesSkip = MutableStateFlow<List<String>>(emptyList())
 
     val mode: StateFlow<Mode> = _mode
+    val profile: StateFlow<BypassProfile> = _profile
     val appsOnly: StateFlow<Set<String>> = _appsOnly
     val appsSkip: StateFlow<Set<String>> = _appsSkip
     val sitesOnly: StateFlow<List<String>> = _sitesOnly
@@ -34,6 +36,8 @@ object Settings {
         val p = ctx.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
         sp = p
         _mode.value = runCatching { Mode.valueOf(p.getString("mode", "") ?: "") }.getOrDefault(Mode.ALL)
+        val profileId = p.getString("profile_id", "") ?: ""
+        _profile.value = BypassProfiles.findById(profileId)
         _appsOnly.value = p.getStringSet("apps", emptySet())?.toSet() ?: emptySet()
         _appsSkip.value = p.getStringSet("apps_skip", emptySet())?.toSet() ?: emptySet()
         _sitesOnly.value = (p.getStringSet("sites", emptySet()) ?: emptySet()).sorted()
@@ -56,6 +60,11 @@ object Settings {
     fun setMode(m: Mode) {
         _mode.value = m
         sp?.edit()?.putString("mode", m.name)?.apply()
+    }
+
+    fun setProfile(prof: BypassProfile) {
+        _profile.value = prof
+        sp?.edit()?.putString("profile_id", prof.id)?.apply()
     }
 
     fun toggleApp(mode: Mode, pkg: String) {
