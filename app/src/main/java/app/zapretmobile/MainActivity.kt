@@ -15,19 +15,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.zapretmobile.sstp.SstpManager
+import app.zapretmobile.sstp.SstpState
 import app.zapretmobile.ui.AppsScreen
 import app.zapretmobile.ui.LogsScreen
 import app.zapretmobile.ui.MainScreen
-import app.zapretmobile.ui.Mode
 import app.zapretmobile.ui.SitesScreen
+import app.zapretmobile.ui.SstpScreen
 import app.zapretmobile.ui.TelegramScreen
 import app.zapretmobile.ui.ZapretTheme
 
-enum class Screen { MAIN, APPS, SITES, TELEGRAM, LOGS }
+enum class Screen { MAIN, APPS, SITES, TELEGRAM, SSTP, LOGS }
 
 class MainActivity : ComponentActivity() {
 
     private var screen by mutableStateOf(Screen.MAIN)
+    private var isVpnTabForAppsOrSites by mutableStateOf(false)
 
     private val vpnConsent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -54,24 +57,24 @@ class MainActivity : ComponentActivity() {
                 val lines by Dbg.lines.collectAsState()
                 val mode by Settings.mode.collectAsState()
                 val selectedProfile by Settings.profile.collectAsState()
-                val appsOnly by Settings.appsOnly.collectAsState()
-                val appsSkip by Settings.appsSkip.collectAsState()
-                val sitesOnly by Settings.sitesOnly.collectAsState()
-                val sitesSkip by Settings.sitesSkip.collectAsState()
-                val recentDomains by DomainTracker.recent.collectAsState()
                 val tgRunning by TgProxyService.running.collectAsState()
                 val tgStats by TgProxyService.stats.collectAsState()
+                val sstpState by SstpManager.state.collectAsState()
+                val sstpRunning = sstpState == SstpState.CONNECTED
+
                 when (screen) {
                     Screen.MAIN -> MainScreen(
                         running = running,
                         tgRunning = tgRunning,
+                        sstpRunning = sstpRunning,
                         mode = mode,
                         selectedProfile = selectedProfile,
                         onProfileChange = { Settings.setProfile(it); applyIfRunning() },
                         onMode = { Settings.setMode(it); applyIfRunning() },
-                        onOpenApps = { screen = Screen.APPS },
-                        onOpenSites = { screen = Screen.SITES },
+                        onOpenApps = { isVpnTabForAppsOrSites = false; screen = Screen.APPS },
+                        onOpenSites = { isVpnTabForAppsOrSites = false; screen = Screen.SITES },
                         onOpenTelegram = { screen = Screen.TELEGRAM },
+                        onOpenSstp = { screen = Screen.SSTP },
                         onOpenLogs = { screen = Screen.LOGS },
                         onToggle = {
                             Dbg.log("UI", "нажатие, running=$running")
@@ -79,12 +82,25 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                     Screen.APPS -> {
-                        BackHandler { closeApps() }
+                        BackHandler { closeSubScreen() }
                         AppsScreen(
-                            mode,
-                            if (mode == Mode.APPS) appsOnly else appsSkip,
-                            { Settings.toggleApp(mode, it) },
-                            ::closeApps
+                            initialIsVpn = isVpnTabForAppsOrSites,
+                            onBack = ::closeSubScreen
+                        )
+                    }
+                    Screen.SITES -> {
+                        BackHandler { closeSubScreen() }
+                        SitesScreen(
+                            initialIsVpn = isVpnTabForAppsOrSites,
+                            onBack = ::closeSubScreen
+                        )
+                    }
+                    Screen.SSTP -> {
+                        BackHandler { closeSubScreen() }
+                        SstpScreen(
+                            onOpenAppsVpn = { isVpnTabForAppsOrSites = true; screen = Screen.APPS },
+                            onOpenSitesVpn = { isVpnTabForAppsOrSites = true; screen = Screen.SITES },
+                            onBack = ::closeSubScreen
                         )
                     }
                     Screen.TELEGRAM -> {
@@ -95,17 +111,6 @@ class MainActivity : ComponentActivity() {
                             link = Settings.tgLink(TgProxyService.PORT),
                             onToggle = { on -> if (on) startTg() else stopTg() },
                             onBack = { screen = Screen.MAIN }
-                        )
-                    }
-                    Screen.SITES -> {
-                        BackHandler { closeApps() }
-                        SitesScreen(
-                            mode,
-                            if (mode == Mode.LISTS) sitesOnly else sitesSkip,
-                            recentDomains,
-                            { Settings.addSites(mode, it) },
-                            { Settings.removeSite(mode, it) },
-                            ::closeApps
                         )
                     }
                     Screen.LOGS -> {
@@ -128,7 +133,7 @@ class MainActivity : ComponentActivity() {
         startService(Intent(this, TgProxyService::class.java).setAction(TgProxyService.ACTION_STOP))
     }
 
-    private fun closeApps() {
+    private fun closeSubScreen() {
         screen = Screen.MAIN
         applyIfRunning()
     }

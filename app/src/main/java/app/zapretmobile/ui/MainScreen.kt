@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import app.zapretmobile.BypassProfile
 import app.zapretmobile.BypassProfiles
 
-enum class Mode { ALL, APPS, LISTS }
+enum class Mode { EXCLUDE, ALLOW }
 
 private val card = RoundedCornerShape(14.dp)
 
@@ -33,6 +32,7 @@ private val card = RoundedCornerShape(14.dp)
 fun MainScreen(
     running: Boolean,
     tgRunning: Boolean,
+    sstpRunning: Boolean,
     mode: Mode,
     selectedProfile: BypassProfile,
     onProfileChange: (BypassProfile) -> Unit,
@@ -40,6 +40,7 @@ fun MainScreen(
     onOpenApps: () -> Unit,
     onOpenSites: () -> Unit,
     onOpenTelegram: () -> Unit,
+    onOpenSstp: () -> Unit,
     onOpenLogs: () -> Unit,
     onToggle: () -> Unit
 ) {
@@ -47,7 +48,9 @@ fun MainScreen(
         Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            RoundIcon(Icons.Filled.VpnKey, active = sstpRunning, onClick = onOpenSstp)
+            Spacer(Modifier.width(8.dp))
             RoundIcon(Icons.AutoMirrored.Filled.Send, active = tgRunning, onClick = onOpenTelegram)
         }
         Spacer(Modifier.height(8.dp))
@@ -62,23 +65,30 @@ fun MainScreen(
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { PowerButton(running, onToggle) }
             ModeSwitch(mode, onMode)
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             when (mode) {
-                Mode.ALL -> "Весь трафик, кроме исключений (приложения и сайты)"
-                Mode.APPS -> "Только выбранные приложения"
-                Mode.LISTS -> "Все приложения, обход по спискам сайтов"
+                Mode.EXCLUDE -> "Весь трафик защищается. Указанные приложения и сайты работают напрямую."
+                Mode.ALLOW -> "Защищаются только указанные приложения и сайты. Всё остальное напрямую."
             },
-            color = TextDim, fontSize = 12.sp
+            color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
         ProfileDropdown(selectedProfile, BypassProfiles.all, onProfileChange)
         Spacer(Modifier.height(12.dp))
-        WideButton("Приложения", onOpenApps)
+        
+        val appsTitle = if (mode == Mode.EXCLUDE) "Исключить приложения" else "Выбранные приложения"
+        val appsSub = if (mode == Mode.EXCLUDE) "Приложения, работающие напрямую" else "Защищать только эти программы"
+        WideButtonWithSub(appsTitle, appsSub, onOpenApps)
+        
         Spacer(Modifier.height(8.dp))
-        WideButton("Менеджер сайтов", onOpenSites)
+        
+        val sitesTitle = if (mode == Mode.EXCLUDE) "Исключить сайты" else "Выбранные сайты"
+        val sitesSub = if (mode == Mode.EXCLUDE) "Сайты, работающие напрямую" else "Защищать только эти домены"
+        WideButtonWithSub(sitesTitle, sitesSub, onOpenSites)
+        
         Spacer(Modifier.height(8.dp))
-        WideButton("Логи", onOpenLogs)
+        WideButtonWithSub("Системные логи", "Просмотр отладочных сообщений", onOpenLogs)
         Spacer(Modifier.weight(1f))
         
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -138,9 +148,8 @@ private fun ModeSwitch(mode: Mode, onChange: (Mode) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(
-            Mode.ALL to Icons.Filled.Public,
-            Mode.APPS to Icons.Filled.GridView,
-            Mode.LISTS to Icons.AutoMirrored.Filled.List
+            Mode.EXCLUDE to Icons.Filled.Public,
+            Mode.ALLOW to Icons.Filled.Checklist
         ).forEach { (m, icon) ->
             val sel = m == mode
             IconButton(
@@ -209,12 +218,16 @@ private fun ProfileDropdown(
 }
 
 @Composable
-private fun WideButton(text: String, onClick: () -> Unit) {
+private fun WideButtonWithSub(title: String, subtitle: String, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().clip(card).background(Panel).border(1.dp, Stroke, card)
-            .clickable(onClick = onClick).padding(vertical = 14.dp),
-        contentAlignment = Alignment.Center
-    ) { Text(text, color = TextMain, fontWeight = FontWeight.Medium) }
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Column {
+            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text(subtitle, color = TextDim, fontSize = 11.sp)
+        }
+    }
 }
 
 @Composable
@@ -227,4 +240,3 @@ private fun RoundIcon(icon: ImageVector, active: Boolean = true, onClick: () -> 
         contentAlignment = Alignment.Center
     ) { Icon(icon, null, tint = iconTint) }
 }
-

@@ -18,19 +18,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zapretmobile.DomainStat
 import app.zapretmobile.DomainTracker
+import app.zapretmobile.Settings
 import kotlinx.coroutines.delay
 
 @Composable
 fun SitesScreen(
-    mode: Mode,
-    sites: List<String>,
-    recent: List<DomainStat>,
-    onAdd: (String) -> Int,
-    onRemove: (String) -> Unit,
+    initialIsVpn: Boolean = false,
     onBack: () -> Unit
 ) {
+    var isVpnTab by remember { mutableStateOf(initialIsVpn) }
     var text by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
+
+    val mode by Settings.mode.collectAsState()
+    val sitesOnly by Settings.sitesOnly.collectAsState()
+    val sitesSkip by Settings.sitesSkip.collectAsState()
+
+    val sstpMode by Settings.sstpMode.collectAsState()
+    val sstpSitesOnly by Settings.sstpSitesOnly.collectAsState()
+    val sstpSitesSkip by Settings.sstpSitesSkip.collectAsState()
+
+    val currentMode = if (isVpnTab) sstpMode else mode
+    val currentSites = if (isVpnTab) (if (currentMode == Mode.ALLOW) sstpSitesOnly else sstpSitesSkip)
+                       else (if (currentMode == Mode.ALLOW) sitesOnly else sitesSkip)
+
+    val recent by DomainTracker.recent.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -40,29 +52,54 @@ fun SitesScreen(
     }
 
     val suggestions = recent
-        .filter { s -> sites.none { s.domain == it || s.domain.endsWith(".$it") } }
+        .filter { s -> currentSites.none { s.domain == it || s.domain.endsWith(".$it") } }
         .sortedWith(compareByDescending<DomainStat> { it.noData > 0 }.thenByDescending { it.last })
         .take(40)
+
+    val title = if (isVpnTab) {
+        if (currentMode == Mode.ALLOW) "Выбранные сайты (SSTP VPN)" else "Исключения сайтов (SSTP VPN)"
+    } else {
+        if (currentMode == Mode.ALLOW) "Выбранные сайты (Запрет DPI)" else "Исключения сайтов (Запрет DPI)"
+    }
+
+    val subtitle = if (currentMode == Mode.ALLOW) "Защищаются только указанные сайты (Белый список)"
+                   else "Исключения: эти сайты идут напрямую без защиты (Черный список)"
 
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
-            Text("Менеджер сайтов", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Column {
+                Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(subtitle, color = TextDim, fontSize = 11.sp)
+            }
         }
-        Text(
-            when (mode) {
-                Mode.ALL -> "Исключения: эти сайты идут напрямую, без обхода."
-                Mode.LISTS -> "Обход включается только для этих сайтов."
-                Mode.APPS -> "В режиме «Выбранные приложения» списки сайтов не используются."
-            },
-            color = TextDim, fontSize = 12.sp
-        )
-        if (mode == Mode.APPS) return@Column
+
         Spacer(Modifier.height(8.dp))
-        if (mode == Mode.LISTS) {
+
+        // Переключатель вкладок Запрет DPI / SSTP VPN
+        TabRow(
+            selectedTabIndex = if (isVpnTab) 1 else 0,
+            containerColor = Panel,
+            contentColor = Green
+        ) {
+            Tab(
+                selected = !isVpnTab,
+                onClick = { isVpnTab = false },
+                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim) }
+            )
+            Tab(
+                selected = isVpnTab,
+                onClick = { isVpnTab = true },
+                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim) }
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        if (currentMode == Mode.ALLOW) {
             ElevatedButton(
                 onClick = {
-                    val n = app.zapretmobile.Settings.addTelegramDefaults(Mode.LISTS)
+                    val n = Settings.addTelegramDefaults(currentMode, isVpnTab)
                     msg = if (n > 0) "Добавлено доменов Telegram: $n" else "Домены Telegram уже в списке"
                 },
                 modifier = Modifier.padding(bottom = 8.dp),
@@ -71,6 +108,7 @@ fun SitesScreen(
                 Text("✈ + Домены Telegram", fontSize = 12.sp)
             }
         }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text,
@@ -82,33 +120,36 @@ fun SitesScreen(
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
-                    val n = onAdd(text)
+                    val n = Settings.addSites(currentMode, text, isVpnTab)
                     msg = if (n > 0) "Добавлено: $n" else "Нечего добавлять"
                     if (n > 0) text = ""
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Bg)
             ) { Text("Добавить") }
         }
+
         Text(
-            if (msg.isEmpty()) "Домены можно вставлять списком: через пробел, запятую или с новой строки. Поддомены учитываются сами."
-            else msg,
+            if (msg.isEmpty()) "Домены можно вставлять списком через пробел или с новой строки." else msg,
             color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp)
         )
+
         LazyColumn(Modifier.fillMaxSize()) {
             if (suggestions.isNotEmpty()) {
                 item(key = "h-recent") {
                     Text(
-                        "Недавно запрашивали: откройте сайт и нажмите на нужные домены. ⚠ — удалённый сервер не ответил, " +
-                            "вероятно, домен заблокирован.",
+                        "Недавно запрашивали (нажмите для добавления): ⚠ — заблокирован.",
                         color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
                 items(suggestions, key = { "s:" + it.domain }) { s ->
                     Row(
-                        Modifier.fillMaxWidth().clickable {
-                            val n = onAdd(s.domain)
-                            msg = if (n > 0) "Добавлено: ${s.domain}" else "Нечего добавлять"
-                        }.padding(vertical = 8.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val n = Settings.addSites(currentMode, s.domain, isVpnTab)
+                                msg = if (n > 0) "Добавлено: ${s.domain}" else "Уже в списке"
+                            }
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(s.domain, Modifier.weight(1f), color = TextMain)
@@ -126,10 +167,10 @@ fun SitesScreen(
                     )
                 }
             }
-            items(sites, key = { "l:$it" }) { site ->
+            items(currentSites, key = { "l:$it" }) { site ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(site, Modifier.weight(1f), color = TextMain)
-                    IconButton(onClick = { onRemove(site) }) {
+                    IconButton(onClick = { Settings.removeSite(currentMode, site, isVpnTab) }) {
                         Icon(Icons.Filled.Close, null, tint = TextDim)
                     }
                 }

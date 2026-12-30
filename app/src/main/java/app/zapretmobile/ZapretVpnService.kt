@@ -9,17 +9,26 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import app.zapretmobile.sstp.SstpManager
+import app.zapretmobile.sstp.SstpState
 import app.zapretmobile.ui.Mode
 import hev.htproxy.TProxyService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.concurrent.thread
 
 class ZapretVpnService : VpnService() {
 
+    val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var tun: ParcelFileDescriptor? = null
     private val runner by lazy { ByeDpiRunner(this) }
+    private var sstpManager: SstpManager? = null
 
     @Volatile
     private var alive = false
@@ -31,6 +40,16 @@ class ZapretVpnService : VpnService() {
         super.onCreate()
         Dbg.init(this)
         Settings.init(this)
+
+        scope.launch {
+            SstpManager.state.collect { state ->
+                if (state == SstpState.ERROR && Settings.sstpEnabled.value && Settings.sstpAutoFallback.value) {
+                    Dbg.log("VPN", "Сбой SSTP VPN! Запуск авто-резервирования (Fallback на Запрет DPI)")
+                    Settings.setSstpEnabled(false)
+                    startByeDpiVpn()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -39,10 +58,8 @@ class ZapretVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RESTART) {
-            if (tun != null) {
-                teardown()
-                startVpn()
-            }
+            teardown()
+            startVpn()
             return START_STICKY
         }
         startVpn()
@@ -50,38 +67,69 @@ class ZapretVpnService : VpnService() {
     }
 
     private fun startVpn() {
-        if (tun != null) return
         ServiceCompat.startForeground(
             this, NOTIF_ID, buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         )
+        if (Settings.sstpEnabled.value) {
+            startSstpVpn()
+        } else {
+            startByeDpiVpn()
+        }
+    }
+
+    private fun startSstpVpn() {
+        Dbg.log("VPN", "Запуск режима SSTP VPN (Desync ByeDPI=${Settings.sstpUseByeDpi.value})")
+        if (Settings.sstpUseByeDpi.value) {
+            runner.start(buildArgs(Mode.EXCLUDE))
+            thread {
+                if (!runner.waitReady()) {
+                    Dbg.log("VPN", "Предупреждение: ByeDPI SOCKS5 не ответил на порту ${ByeDpiRunner.PORT} за 2с")
+                }
+                sstpManager = SstpManager(this, Builder().setSession("Zapret Mobile SSTP")).also {
+                    it.start()
+                }
+            }
+        } else {
+            sstpManager = SstpManager(this, Builder().setSession("Zapret Mobile SSTP")).also {
+                it.start()
+            }
+        }
+        _running.value = true
+    }
+
+    private fun startByeDpiVpn() {
+        if (tun != null) return
         val mode = Settings.mode.value
         val only = Settings.appsOnly.value.filter { it != packageName }
         val skip = Settings.appsSkip.value
-        if (mode == Mode.APPS && only.isEmpty()) {
-            Dbg.log("VPN", "режим «только выбранные»: приложения не выбраны")
+
+        if (mode == Mode.ALLOW && only.isEmpty() && Settings.sitesOnly.value.isEmpty()) {
+            Dbg.log("VPN", "Режим «Только выбранное»: списки приложений и сайтов пусты")
             stopVpn()
             return
         }
+
         val b = Builder()
             .setSession("Zapret Mobile")
             .setMtu(MTU)
             .addAddress(TUN_ADDR, 32)
-            .addRoute("0.0.0.0", 0)          // IPv4-трафик в туннель
-            .addAddress("fd00::1", 128)      // Перехват IPv6 для защиты от утечек на 4G/LTE
-            .addRoute("::", 0)               // IPv6-маршрут в туннель
-            .addDnsServer(DNS_ADDR)          // DNS отвечает сам hev (mapdns)
-            .addDisallowedApplication("com.google.android.gms") // Исключаем сервисы Google для проверки связи
+            .addRoute("0.0.0.0", 0)
+            .addAddress("fd00::1", 128)
+            .addRoute("::", 0)
+            .addDnsServer(DNS_ADDR)
+            .addDisallowedApplication("com.google.android.gms")
             .addDisallowedApplication("com.android.vending")
-            .addDisallowedApplication("com.android.chrome") // Chrome часто использует свой стек, пусть ходит напрямую если надо
-        if (mode == Mode.APPS) {
-            // в туннель попадают только выбранные приложения (само наше приложение не в списке)
+            .addDisallowedApplication("com.android.chrome")
+
+        if (mode == Mode.ALLOW) {
             only.forEach { runCatching { b.addAllowedApplication(it) } }
         } else {
-            b.addDisallowedApplication(packageName) // ByeDPI в туннель не заворачиваем
-            if (mode == Mode.ALL) skip.forEach { runCatching { b.addDisallowedApplication(it) } }
+            b.addDisallowedApplication(packageName)
+            skip.forEach { runCatching { b.addDisallowedApplication(it) } }
         }
-        Dbg.log("VPN", "режим=$mode, приложений: обход=${only.size}, исключения=${skip.size}")
+
+        Dbg.log("VPN", "Режим=$mode (Запрет DPI), приложений: обход=${only.size}, исключения=${skip.size}")
         tun = b.establish()
         val fd = tun?.fd
         if (fd == null) {
@@ -89,7 +137,8 @@ class ZapretVpnService : VpnService() {
             stopVpn()
             return
         }
-        Dbg.log("VPN", "туннель поднят")
+
+        Dbg.log("VPN", "Туннель Запрет DPI поднят")
         alive = true
         runner.start(buildArgs(mode))
         _running.value = true
@@ -97,7 +146,7 @@ class ZapretVpnService : VpnService() {
         val g = ++gen
         thread {
             if (!runner.waitReady()) {
-                Dbg.log("VPN", "предупреждение: ByeDPI не ответил на порту ${ByeDpiRunner.PORT} за 2с")
+                Dbg.log("VPN", "Предупреждение: ByeDPI не ответил на порту ${ByeDpiRunner.PORT} за 2с")
             }
             if (!alive || g != gen) return@thread
             startTunnel(fd)
@@ -118,26 +167,20 @@ class ZapretVpnService : VpnService() {
         val base = Settings.profile.value.args
         Dbg.log("VPN", "профиль=${Settings.profile.value.name}, аргументов=${base.size}")
         return when (mode) {
-            Mode.APPS -> base
-            Mode.ALL -> {
+            Mode.ALLOW -> {
+                val only = Settings.sitesOnly.value
+                if (only.isEmpty()) base else {
+                    val f = File(filesDir, "hosts_only.txt")
+                    f.writeText(only.joinToString("\n") + "\n")
+                    ByeDpiRunner.withHosts(base, f.absolutePath)
+                }
+            }
+            Mode.EXCLUDE -> {
                 val skip = Settings.sitesSkip.value
                 if (skip.isEmpty()) base else {
                     val f = File(filesDir, "hosts_skip.txt")
                     f.writeText(skip.joinToString("\n") + "\n")
-                    Dbg.log("VPN", "сайтов-исключений: ${skip.size}")
                     ByeDpiRunner.withoutHosts(base, f.absolutePath)
-                }
-            }
-            Mode.LISTS -> {
-                val only = Settings.sitesOnly.value
-                if (only.isEmpty()) {
-                    Dbg.log("VPN", "режим «списки»: список сайтов пуст, обход не применяется")
-                    emptyList()
-                } else {
-                    val f = File(filesDir, "hosts_only.txt")
-                    f.writeText(only.joinToString("\n") + "\n")
-                    Dbg.log("VPN", "режим «списки»: сайтов ${only.size}")
-                    ByeDpiRunner.withHosts(base, f.absolutePath)
                 }
             }
         }
@@ -179,6 +222,8 @@ class ZapretVpnService : VpnService() {
     private fun teardown() {
         alive = false
         gen++
+        sstpManager?.stop()
+        sstpManager = null
         runCatching { TProxyService.TProxyStopService() }
         runner.stop()
         tun?.close()
@@ -198,6 +243,7 @@ class ZapretVpnService : VpnService() {
     override fun onDestroy() {
         teardown()
         _running.value = false
+        scope.cancel()
         super.onDestroy()
     }
 

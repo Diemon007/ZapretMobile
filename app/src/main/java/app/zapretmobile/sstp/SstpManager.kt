@@ -1,0 +1,253 @@
+package app.zapretmobile.sstp
+
+import android.net.VpnService
+import app.zapretmobile.Dbg
+import app.zapretmobile.ZapretVpnService
+import app.zapretmobile.sstp.client.SSTP_REQUEST_TIMEOUT
+import app.zapretmobile.sstp.client.SstpClient
+import app.zapretmobile.sstp.client.ppp.*
+import app.zapretmobile.sstp.client.ppp.auth.*
+import app.zapretmobile.sstp.io.IncomingManager
+import app.zapretmobile.sstp.io.OutgoingManager
+import app.zapretmobile.sstp.unit.SSTP_MESSAGE_TYPE_CALL_ABORT
+import app.zapretmobile.sstp.unit.SSTP_MESSAGE_TYPE_CALL_DISCONNECT
+import app.zapretmobile.sstp.unit.SSTP_MESSAGE_TYPE_CALL_DISCONNECT_ACK
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class SstpState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    DISCONNECTING,
+    ERROR
+}
+
+class SstpManager(private val service: ZapretVpnService, private val builder: VpnService.Builder) {
+    companion object {
+        private val _state = MutableStateFlow(SstpState.DISCONNECTED)
+        val state: StateFlow<SstpState> = _state
+
+        private val _lastError = MutableStateFlow<String?>(null)
+        val lastError: StateFlow<String?> = _lastError
+
+        fun updateState(newState: SstpState, errorText: String? = null) {
+            _state.value = newState
+            if (errorText != null) {
+                _lastError.value = errorText
+            }
+        }
+    }
+
+    private val bridge = SstpBridge(service, builder)
+    private var sstpClient: SstpClient? = null
+    private var pppClient: PPPClient? = null
+    private var incomingManager: IncomingManager? = null
+    private var outgoingManager: OutgoingManager? = null
+
+    private var lcpClient: LCPClient? = null
+    private var papClient: PAPClient? = null
+    private var chapClient: ChapClient? = null
+    private var eapClient: EAPClient? = null
+    private var ipcpClient: IpcpClient? = null
+    private var ipv6cpClient: Ipv6cpClient? = null
+
+    private var jobMain: Job? = null
+    private val mutex = Mutex()
+
+    private fun attachHandler() {
+        bridge.handler = CoroutineExceptionHandler { _, throwable ->
+            Dbg.log("SSTP", "Критическая ошибка SSTP: ${throwable.message}")
+            kill(false) {
+                updateState(SstpState.ERROR, "Неожиданная ошибка: ${throwable.localizedMessage}")
+            }
+        }
+    }
+
+    fun start() {
+        attachHandler()
+        updateState(SstpState.CONNECTING, null)
+
+        jobMain = service.scope.launch(bridge.handler) {
+            bridge.attachSSLTerminal()
+            bridge.attachIPTerminal()
+
+            Dbg.log("SSTP", "Инициализация SSL терминала...")
+            bridge.sslTerminal!!.initialize()
+            if (!expectProceeded(Where.SSL, 15000L)) return@launch
+
+            Dbg.log("SSTP", "Запуск менеджера входящих пакетов...")
+            IncomingManager(bridge).also {
+                it.launchJobMain()
+                incomingManager = it
+            }
+
+            Dbg.log("SSTP", "Отправка запроса подключения SSTP...")
+            SstpClient(bridge).also {
+                sstpClient = it
+                incomingManager!!.registerMailbox(it)
+                it.launchJobRequest()
+
+                if (!expectProceeded(Where.SSTP_REQUEST, SSTP_REQUEST_TIMEOUT)) return@launch
+                sstpClient!!.launchJobControl()
+            }
+
+            Dbg.log("SSTP", "Согласование PPP и LCP...")
+            PPPClient(bridge).also {
+                pppClient = it
+                incomingManager!!.registerMailbox(it)
+                it.launchJobControl()
+            }
+
+            LCPClient(bridge).also {
+                incomingManager!!.registerMailbox(it)
+                it.launchJobNegotiation()
+
+                if (!expectProceeded(Where.LCP, 15000L)) return@launch
+                incomingManager!!.unregisterMailbox(it)
+            }
+
+            Dbg.log("SSTP", "Аутентификация (${bridge.currentAuth})...")
+            when (bridge.currentAuth) {
+                "PAP" -> PAPClient(bridge).also {
+                    incomingManager!!.registerMailbox(it)
+                    it.launchJobAuth()
+
+                    if (!expectProceeded(Where.PAP, 15000L)) return@launch
+                    incomingManager!!.unregisterMailbox(it)
+                }
+                "MSCHAPv2" -> ChapMSCHAPV2Client(bridge).also {
+                    chapClient = it
+                    incomingManager!!.registerMailbox(it)
+                    it.launchJobAuth()
+
+                    if (!expectProceeded(Where.MSCHAPV2, 15000L)) return@launch
+                }
+                "EAP-MSCHAPv2" -> EAPMSAuthClient(bridge).also {
+                    eapClient = it
+                    incomingManager!!.registerMailbox(it)
+                    it.launchJobAuth()
+
+                    if (!expectProceeded(Where.EAP, 15000L)) return@launch
+                }
+                else -> {
+                    updateState(SstpState.ERROR, "Неподдерживаемый метод аутентификации")
+                    return@launch
+                }
+            }
+
+            Dbg.log("SSTP", "Отправка пакета Call Connected...")
+            sstpClient!!.sendCallConnected()
+
+            if (bridge.PPP_IPv4_ENABLED) {
+                Dbg.log("SSTP", "Согласование IPCP (IPv4)...")
+                IpcpClient(bridge).also {
+                    incomingManager!!.registerMailbox(it)
+                    it.launchJobNegotiation()
+
+                    if (!expectProceeded(Where.IPCP, 15000L)) return@launch
+                    incomingManager!!.unregisterMailbox(it)
+                }
+            }
+
+            Dbg.log("SSTP", "Инициализация IP терминала...")
+            bridge.ipTerminal!!.initialize()
+            if (!expectProceeded(Where.IP, null)) return@launch
+
+            Dbg.log("SSTP", "Запуск менеджера исходящего трафика...")
+            OutgoingManager(bridge).also {
+                it.launchJobMain()
+                outgoingManager = it
+            }
+
+            Dbg.log("SSTP", "SSTP VPN УСПЕШНО ПОДКЛЮЧЕН!")
+            updateState(SstpState.CONNECTED, null)
+
+            expectProceeded(Where.SSTP_CONTROL, null)
+        }
+    }
+
+    private suspend fun expectProceeded(where: Where, timeout: Long?): Boolean {
+        val received = if (timeout != null) {
+            withTimeoutOrNull(timeout) {
+                bridge.controlMailbox.receive()
+            } ?: ControlMessage(where, Result.ERR_TIMEOUT)
+        } else {
+            bridge.controlMailbox.receive()
+        }
+
+        if (received.result == Result.PROCEEDED) {
+            return true
+        }
+
+        val lastPacketType = if (received.result == Result.ERR_DISCONNECT_REQUESTED) {
+            SSTP_MESSAGE_TYPE_CALL_DISCONNECT_ACK
+        } else {
+            SSTP_MESSAGE_TYPE_CALL_ABORT
+        }
+
+        val errorDesc = translateError(where, received.result, received.supplement)
+        Dbg.log("SSTP", "Сбой SSTP: $errorDesc")
+
+        kill(false) {
+            sstpClient?.sendLastPacket(lastPacketType)
+            updateState(SstpState.ERROR, errorDesc)
+        }
+        return false
+    }
+
+    private fun translateError(where: Where, result: Result, supplement: String?): String {
+        val baseMsg = when (result) {
+            Result.ERR_TIMEOUT -> "Таймаут ожидания ответа от сервера"
+            Result.ERR_AUTHENTICATION_FAILED -> "Ошибка аутентификации: неверный логин или пароль"
+            Result.ERR_VERIFICATION_FAILED -> "Ошибка проверки сертификата SSL или подлинности сервера"
+            Result.ERR_NEGATIVE_ACKNOWLEDGED -> "Сервер отклонил запрос подключения (NAK)"
+            Result.ERR_INVALID_ADDRESS -> "Ошибка назначения IP-адреса туннеля"
+            Result.ERR_ABORT_REQUESTED -> "Соединение разорвано сервером (Abort)"
+            Result.ERR_DISCONNECT_REQUESTED -> "Отключение по запросу сервера"
+            else -> "Сбой на этапе ${where.name}: ${result.name}"
+        }
+        return if (supplement != null) "$baseMsg ($supplement)" else baseMsg
+    }
+
+    fun stop() {
+        updateState(SstpState.DISCONNECTING, null)
+        kill(false) {
+            sstpClient?.sendLastPacket(SSTP_MESSAGE_TYPE_CALL_DISCONNECT)
+            updateState(SstpState.DISCONNECTED, null)
+        }
+    }
+
+    private fun kill(isReconnect: Boolean, cleanup: (suspend () -> Unit)?) {
+        if (!mutex.tryLock()) return
+        service.scope.launch {
+            jobMain?.cancel()
+            cancelClients()
+            cleanup?.invoke()
+            closeTerminals()
+        }
+    }
+
+    private fun cancelClients() {
+        lcpClient?.cancel()
+        papClient?.cancel()
+        chapClient?.cancel()
+        eapClient?.cancel()
+        ipcpClient?.cancel()
+        ipv6cpClient?.cancel()
+        sstpClient?.cancel()
+        pppClient?.cancel()
+        incomingManager?.cancel()
+        outgoingManager?.cancel()
+    }
+
+    private fun closeTerminals() {
+        bridge.sslTerminal?.close()
+        bridge.ipTerminal?.close()
+    }
+}

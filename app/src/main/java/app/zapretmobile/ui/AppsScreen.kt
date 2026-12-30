@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import app.zapretmobile.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,49 +29,81 @@ private class AppInfo(val pkg: String, val label: String, val icon: ImageBitmap)
 
 @Composable
 fun AppsScreen(
-    mode: Mode,
-    selected: Set<String>,
-    onToggle: (String) -> Unit,
+    initialIsVpn: Boolean = false,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
+    var isVpnTab by remember { mutableStateOf(initialIsVpn) }
+
+    val mode by Settings.mode.collectAsState()
+    val appsOnly by Settings.appsOnly.collectAsState()
+    val appsSkip by Settings.appsSkip.collectAsState()
+
+    val sstpMode by Settings.sstpMode.collectAsState()
+    val sstpAppsOnly by Settings.sstpAppsOnly.collectAsState()
+    val sstpAppsSkip by Settings.sstpAppsSkip.collectAsState()
+
+    val currentMode = if (isVpnTab) sstpMode else mode
+    val currentSelected = if (isVpnTab) (if (currentMode == Mode.ALLOW) sstpAppsOnly else sstpAppsSkip)
+                          else (if (currentMode == Mode.ALLOW) appsOnly else appsSkip)
+
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var query by remember { mutableStateOf("") }
-    val initial = remember { selected } // выбранные сначала, порядок не прыгает при нажатиях
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.Default) {
-            loadApps(ctx).sortedWith(compareBy({ it.pkg !in initial }, { it.label.lowercase() }))
+            loadApps(ctx).sortedWith(compareBy({ it.pkg !in currentSelected }, { it.label.lowercase() }))
         }
     }
 
-    val title = when (mode) {
-        Mode.APPS -> "Обход только для этих приложений"
-        Mode.ALL -> "Исключения: эти приложения не трогаем"
-        Mode.LISTS -> "Приложения"
-    }
+    val subtitle = if (currentMode == Mode.ALLOW) "Защищается только выбранное (Белый список)"
+                   else "Исключения: эти приложения работают напрямую (Черный список)"
 
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
-            Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        // Фиксированная шапка, чтобы не было прыжков интерфейса
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
+                Text("Выбор приложений", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.height(24.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                Text(subtitle, color = TextDim, fontSize = 11.sp, maxLines = 1)
+            }
         }
-        if (mode == Mode.LISTS) {
-            Text(
-                "В режиме «Списки» приложения не выбираются: обход идёт по сайтам.",
-                color = TextDim, fontSize = 12.sp
+
+        Spacer(Modifier.height(4.dp))
+
+        // Переключатель вкладок Запрет DPI / SSTP VPN
+        TabRow(
+            selectedTabIndex = if (isVpnTab) 1 else 0,
+            containerColor = Panel,
+            contentColor = Green
+        ) {
+            Tab(
+                selected = !isVpnTab,
+                onClick = { isVpnTab = false },
+                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim) }
             )
-            return@Column
+            Tab(
+                selected = isVpnTab,
+                onClick = { isVpnTab = true },
+                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim) }
+            )
         }
+
         Spacer(Modifier.height(8.dp))
+
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Поиск") },
+            placeholder = { Text("Поиск приложения") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+
         Spacer(Modifier.height(8.dp))
+
         val list = apps
         if (list == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -82,8 +115,12 @@ fun AppsScreen(
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.pkg }) { app ->
+                    val isChecked = app.pkg in currentSelected
                     Row(
-                        Modifier.fillMaxWidth().clickable { onToggle(app.pkg) }.padding(vertical = 6.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { Settings.toggleApp(currentMode, app.pkg, isVpnTab) }
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(app.icon, null, Modifier.size(40.dp))
@@ -93,8 +130,8 @@ fun AppsScreen(
                             Text(app.pkg, color = TextDim, fontSize = 11.sp)
                         }
                         Checkbox(
-                            checked = app.pkg in selected,
-                            onCheckedChange = { onToggle(app.pkg) },
+                            checked = isChecked,
+                            onCheckedChange = { Settings.toggleApp(currentMode, app.pkg, isVpnTab) },
                             colors = CheckboxDefaults.colors(checkedColor = Green, checkmarkColor = Bg)
                         )
                     }
