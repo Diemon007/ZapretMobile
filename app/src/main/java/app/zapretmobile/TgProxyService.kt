@@ -68,12 +68,19 @@ class TgProxyService : Service() {
 
     private fun registerNetCallback() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        var currentNet: Network? = null
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                proxy?.resetNetworkState()
+                if (currentNet != null && currentNet != network) {
+                    proxy?.resetNetworkState()
+                }
+                currentNet = network
             }
             override fun onLost(network: Network) {
-                proxy?.resetNetworkState()
+                if (currentNet == network) {
+                    currentNet = null
+                    proxy?.resetNetworkState()
+                }
             }
         }
         runCatching {

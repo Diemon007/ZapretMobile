@@ -1,10 +1,12 @@
 package app.zapretmobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -12,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,27 +59,18 @@ fun SitesScreen(
         .sortedWith(compareByDescending<DomainStat> { it.noData > 0 }.thenByDescending { it.last })
         .take(40)
 
-    val title = if (isVpnTab) {
-        if (currentMode == Mode.ALLOW) "Выбранные сайты (SSTP VPN)" else "Исключения сайтов (SSTP VPN)"
-    } else {
-        if (currentMode == Mode.ALLOW) "Выбранные сайты (Запрет DPI)" else "Исключения сайтов (Запрет DPI)"
-    }
-
     val subtitle = if (currentMode == Mode.ALLOW) "Защищаются только указанные сайты (Белый список)"
                    else "Исключения: эти сайты идут напрямую без защиты (Черный список)"
 
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
-            Column {
-                Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(subtitle, color = TextDim, fontSize = 11.sp)
-            }
+            Text("Выбор сайтов", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         }
 
         Spacer(Modifier.height(8.dp))
 
-        // Переключатель вкладок Запрет DPI / SSTP VPN
+        // Вкладки Запрет (DPI) vs SSTP VPN
         TabRow(
             selectedTabIndex = if (isVpnTab) 1 else 0,
             containerColor = Panel,
@@ -85,14 +79,68 @@ fun SitesScreen(
             Tab(
                 selected = !isVpnTab,
                 onClick = { isVpnTab = false },
-                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim) }
+                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim, fontWeight = FontWeight.Bold) }
             )
             Tab(
                 selected = isVpnTab,
                 onClick = { isVpnTab = true },
-                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim) }
+                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim, fontWeight = FontWeight.Bold) }
             )
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Переключатель режима (Черный список vs Белый список)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Panel)
+                .border(1.dp, Stroke, RoundedCornerShape(10.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == Mode.EXCLUDE) Green.copy(alpha = 0.25f) else Color.Transparent)
+                    .clickable {
+                        if (isVpnTab) Settings.setSstpMode(Mode.EXCLUDE) else Settings.setMode(Mode.EXCLUDE)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Черный список",
+                    color = if (currentMode == Mode.EXCLUDE) Green else TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == Mode.ALLOW) Green.copy(alpha = 0.25f) else Color.Transparent)
+                    .clickable {
+                        if (isVpnTab) Settings.setSstpMode(Mode.ALLOW) else Settings.setMode(Mode.ALLOW)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Белый список",
+                    color = if (currentMode == Mode.ALLOW) Green else TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(subtitle, color = TextDim, fontSize = 11.sp, maxLines = 1)
 
         Spacer(Modifier.height(8.dp))
 

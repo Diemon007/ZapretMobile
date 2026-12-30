@@ -46,7 +46,6 @@ internal class SSLTerminal(private val bridge: SstpBridge) {
 
     private val sslHostname: String get() = Settings.sstpHost.value
     private val sslPort: Int get() = Settings.sstpPort.value
-    private val doUseByeDpi: Boolean get() = Settings.sstpUseByeDpi.value
     private val verifyCert: Boolean get() = Settings.sstpVerifyCert.value
     private val customSni: String get() = Settings.sstpCustomSni.value
 
@@ -60,7 +59,7 @@ internal class SSLTerminal(private val bridge: SstpBridge) {
     }
 
     private suspend fun establishSSL(): Boolean {
-        Dbg.log("SSTP", "Установка SSL-соединения с $sslHostname:$sslPort (ByeDPI=$doUseByeDpi)")
+        Dbg.log("SSTP", "Установка SSL-соединения с $sslHostname:$sslPort")
         val trustManagers: Array<TrustManager> = if (!verifyCert) {
             arrayOf(object : X509TrustManager {
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
@@ -71,11 +70,11 @@ internal class SSLTerminal(private val bridge: SstpBridge) {
             emptyArray()
         }
 
-        val sslContext = SSLContext.getInstance("TLS").also {
-            if (!verifyCert) {
+        val sslContext = if (verifyCert) {
+            SSLContext.getDefault()
+        } else {
+            SSLContext.getInstance("TLS").also {
                 it.init(null, trustManagers, SecureRandom())
-            } else {
-                it.init(null, null, null)
             }
         }
 
@@ -85,60 +84,32 @@ internal class SSLTerminal(private val bridge: SstpBridge) {
 
         val sock = Socket()
         sock.soTimeout = 15000
-        if (doUseByeDpi) {
-            try {
-                Dbg.log("SSTP", "Подключение к SOCKS5 ByeDPI на 127.0.0.1:1080...")
-                sock.connect(InetSocketAddress("127.0.0.1", 1080), 10000)
-                val inStream = sock.getInputStream()
-                val outStream = sock.getOutputStream()
-
-                // SOCKS5 greeting
-                outStream.write(byteArrayOf(0x05, 0x01, 0x00))
-                outStream.flush()
-
-                val resp = ByteArray(2)
-                inStream.read(resp)
-                if (resp[0] != 0x05.toByte() || resp[1] != 0x00.toByte()) {
-                    Dbg.log("SSTP", "ОШИБКА: SOCKS5 ByeDPI отклонил рукопожатие (ver=${resp[0]}, method=${resp[1]})")
-                    bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_AUTHENTICATION_FAILED))
-                    sock.close()
-                    return false
-                }
-
-                // SOCKS5 connect request by Domain Name
-                val domainBytes = sslHostname.toByteArray(Charsets.US_ASCII)
-                val req = ByteBuffer.allocate(7 + domainBytes.size)
-                req.put(0x05) // version
-                req.put(0x01) // CONNECT
-                req.put(0x00) // reserved
-                req.put(0x03) // DOMAINNAME
-                req.put(domainBytes.size.toByte())
-                req.put(domainBytes)
-                req.putShort(sslPort.toShort())
-
-                outStream.write(req.array())
-                outStream.flush()
-
-                val connResp = ByteArray(10)
-                inStream.read(connResp)
-                if (connResp[1] != 0x00.toByte()) {
-                    Dbg.log("SSTP", "ОШИБКА: SOCKS5 не смог подключиться к $sslHostname:$sslPort (status=${connResp[1]})")
-                    bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_UNEXPECTED_MESSAGE))
-                    sock.close()
-                    return false
-                }
-                Dbg.log("SSTP", "SOCKS5 ByeDPI успешно туннелирует трафик к $sslHostname:$sslPort")
-            } catch (e: Throwable) {
-                Dbg.log("SSTP", "ОШИБКА SOCKS5 ByeDPI: $e")
-                bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_TIMEOUT, e.message))
-                sock.close()
-                return false
-            }
-        } else {
+        try {
             sock.connect(InetSocketAddress(sslHostname, sslPort), 15000)
+        } catch (e: java.net.SocketTimeoutException) {
+            Dbg.log("SSTP", "Таймаут соединения с SSTP сервером $sslHostname:$sslPort: $e")
+            bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_TIMEOUT, "Таймаут соединения с сервером (Timeout)"))
+            runCatching { sock.close() }
+            return false
+        } catch (e: java.net.ConnectException) {
+            Dbg.log("SSTP", "Соединение отклонено сервером $sslHostname:$sslPort: $e")
+            bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_UNEXPECTED_MESSAGE, "Сервер недоступен (Connection refused)"))
+            runCatching { sock.close() }
+            return false
+        } catch (e: java.net.UnknownHostException) {
+            Dbg.log("SSTP", "Неизвестный хост $sslHostname: $e")
+            bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_PARSING_FAILED, "Неверный адрес сервера (Unknown host)"))
+            runCatching { sock.close() }
+            return false
+        } catch (e: Throwable) {
+            Dbg.log("SSTP", "Ошибка сети при подключении к $sslHostname:$sslPort: $e")
+            bridge.controlMailbox.send(ControlMessage(Where.PROXY, Result.ERR_UNEXPECTED_MESSAGE, e.message ?: "Ошибка сети"))
+            runCatching { sock.close() }
+            return false
         }
 
         socket = sock
+        bridge.service.protect(sock)
         socketInputStream = sock.getInputStream()
         socketOutputStream = sock.getOutputStream()
 
@@ -153,6 +124,17 @@ internal class SSLTerminal(private val bridge: SstpBridge) {
             bridge.controlMailbox.send(ControlMessage(Where.SSL, Result.ERR_VERIFICATION_FAILED, e.message))
             sock.close()
             return false
+        }
+
+        if (verifyCert) {
+            javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().also {
+                if (!it.verify(sslHostname, engine.session)) {
+                    Dbg.log("SSTP", "ОШИБКА: Проверка имени хоста SSL не пройдена ($sslHostname)")
+                    bridge.controlMailbox.send(ControlMessage(Where.SSL, Result.ERR_VERIFICATION_FAILED))
+                    sock.close()
+                    return false
+                }
+            }
         }
 
         return true

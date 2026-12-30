@@ -2,6 +2,7 @@ package app.zapretmobile.sstp
 
 import android.net.VpnService
 import app.zapretmobile.Dbg
+import app.zapretmobile.Settings
 import app.zapretmobile.ZapretVpnService
 import app.zapretmobile.sstp.client.SSTP_REQUEST_TIMEOUT
 import app.zapretmobile.sstp.client.SstpClient
@@ -40,6 +41,10 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
             _state.value = newState
             if (errorText != null) {
                 _lastError.value = errorText
+                Dbg.log("SSTP", "Ошибка VPN: $errorText")
+            }
+            if (newState == SstpState.ERROR) {
+                Settings.setSstpEnabled(false)
             }
         }
     }
@@ -62,9 +67,9 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
 
     private fun attachHandler() {
         bridge.handler = CoroutineExceptionHandler { _, throwable ->
-            Dbg.log("SSTP", "Критическая ошибка SSTP: ${throwable.message}")
+            Dbg.log("SSTP", "Критическая ошибка SSTP: ${throwable.message}\n${throwable.stackTraceToString()}")
             kill(false) {
-                updateState(SstpState.ERROR, "Неожиданная ошибка: ${throwable.localizedMessage}")
+                updateState(SstpState.ERROR, "Ошибка: ${throwable.localizedMessage ?: throwable.message}")
             }
         }
     }
@@ -126,7 +131,7 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
                     incomingManager!!.registerMailbox(it)
                     it.launchJobAuth()
 
-                    if (!expectProceeded(Where.MSCHAPV2, 15000L)) return@launch
+                    if (!expectProceeded(Where.CHAP, 15000L)) return@launch
                 }
                 "EAP-MSCHAPv2" -> EAPMSAuthClient(bridge).also {
                     eapClient = it
@@ -203,16 +208,16 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
 
     private fun translateError(where: Where, result: Result, supplement: String?): String {
         val baseMsg = when (result) {
-            Result.ERR_TIMEOUT -> "Таймаут ожидания ответа от сервера"
-            Result.ERR_AUTHENTICATION_FAILED -> "Ошибка аутентификации: неверный логин или пароль"
-            Result.ERR_VERIFICATION_FAILED -> "Ошибка проверки сертификата SSL или подлинности сервера"
-            Result.ERR_NEGATIVE_ACKNOWLEDGED -> "Сервер отклонил запрос подключения (NAK)"
-            Result.ERR_INVALID_ADDRESS -> "Ошибка назначения IP-адреса туннеля"
-            Result.ERR_ABORT_REQUESTED -> "Соединение разорвано сервером (Abort)"
-            Result.ERR_DISCONNECT_REQUESTED -> "Отключение по запросу сервера"
-            else -> "Сбой на этапе ${where.name}: ${result.name}"
+            Result.ERR_TIMEOUT -> "⌛ Таймаут: сервер не отвечает. Проверьте адрес сервера, порт и интернет-соединение."
+            Result.ERR_AUTHENTICATION_FAILED -> "🔑 Ошибка входа: неверный логин или пароль. Перепроверьте учетные данные в настройках."
+            Result.ERR_VERIFICATION_FAILED -> "🔒 Ошибка SSL: сертификат сервера не подтвержден. Попробуйте выключить «Проверять SSL-сертификат»."
+            Result.ERR_NEGATIVE_ACKNOWLEDGED -> "❌ Сервер отклонил конфигурацию соединения (NAK)."
+            Result.ERR_INVALID_ADDRESS -> "🌐 Ошибка сети: сервер не назначил IP-адрес."
+            Result.ERR_ABORT_REQUESTED -> "⚠️ Соединение разорвано со стороны сервера."
+            Result.ERR_DISCONNECT_REQUESTED -> "🔌 Сервер завершил сеанс связи."
+            else -> "❌ Ошибка на этапе [${where.name}]: ${result.name}"
         }
-        return if (supplement != null) "$baseMsg ($supplement)" else baseMsg
+        return if (!supplement.isNullOrEmpty()) "$baseMsg\nДетали: $supplement" else baseMsg
     }
 
     fun stop() {

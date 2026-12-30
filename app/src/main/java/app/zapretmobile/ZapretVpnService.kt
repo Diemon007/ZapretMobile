@@ -10,7 +10,6 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.zapretmobile.sstp.SstpManager
-import app.zapretmobile.sstp.SstpState
 import app.zapretmobile.ui.Mode
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
@@ -40,16 +39,6 @@ class ZapretVpnService : VpnService() {
         super.onCreate()
         Dbg.init(this)
         Settings.init(this)
-
-        scope.launch {
-            SstpManager.state.collect { state ->
-                if (state == SstpState.ERROR && Settings.sstpEnabled.value && Settings.sstpAutoFallback.value) {
-                    Dbg.log("VPN", "Сбой SSTP VPN! Запуск авто-резервирования (Fallback на Запрет DPI)")
-                    Settings.setSstpEnabled(false)
-                    startByeDpiVpn()
-                }
-            }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,30 +56,41 @@ class ZapretVpnService : VpnService() {
     }
 
     private fun startVpn() {
+        val runZapret = _zapretEnabled.value
+        val runSstp = Settings.sstpEnabled.value
+
+        if (!runZapret && !runSstp) {
+            Dbg.log("VPN", "Ни Запрет DPI, ни SSTP VPN не включены. Остановка службы.")
+            stopVpn()
+            return
+        }
+
         ServiceCompat.startForeground(
-            this, NOTIF_ID, buildNotification(),
+            this, NOTIF_ID, buildNotification(runZapret, runSstp),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         )
-        if (Settings.sstpEnabled.value) {
-            startSstpVpn()
-        } else {
+
+        Dbg.log("VPN", "Запуск службы VPN (Запрет DPI=$runZapret, SSTP VPN=$runSstp)")
+
+        if (runSstp) {
+            startSstpVpn(runZapret)
+        }
+        if (runZapret) {
             startByeDpiVpn()
         }
     }
 
-    private fun startSstpVpn() {
-        Dbg.log("VPN", "Запуск режима SSTP VPN (Desync ByeDPI=${Settings.sstpUseByeDpi.value})")
-        if (Settings.sstpUseByeDpi.value) {
-            runner.start(buildArgs(Mode.EXCLUDE))
-            thread {
-                if (!runner.waitReady()) {
-                    Dbg.log("VPN", "Предупреждение: ByeDPI SOCKS5 не ответил на порту ${ByeDpiRunner.PORT} за 2с")
-                }
-                sstpManager = SstpManager(this, Builder().setSession("Zapret Mobile SSTP")).also {
-                    it.start()
-                }
+    private fun startSstpVpn(alsoRunZapret: Boolean) {
+        val useByeDpi = Settings.sstpUseByeDpi.value || alsoRunZapret
+        if (useByeDpi) {
+            val mode = Settings.mode.value
+            runner.start(buildArgs(mode))
+        }
+
+        thread {
+            if (useByeDpi && !runner.waitReady()) {
+                Dbg.log("VPN", "Предупреждение: ByeDPI SOCKS5 не ответил на порту ${ByeDpiRunner.PORT} за 2с")
             }
-        } else {
             sstpManager = SstpManager(this, Builder().setSession("Zapret Mobile SSTP")).also {
                 it.start()
             }
@@ -118,9 +118,10 @@ class ZapretVpnService : VpnService() {
             .addAddress("fd00::1", 128)
             .addRoute("::", 0)
             .addDnsServer(DNS_ADDR)
+            .addDnsServer("1.1.1.1")
+            .addDnsServer("8.8.8.8")
             .addDisallowedApplication("com.google.android.gms")
             .addDisallowedApplication("com.android.vending")
-            .addDisallowedApplication("com.android.chrome")
 
         if (mode == Mode.ALLOW) {
             only.forEach { runCatching { b.addAllowedApplication(it) } }
@@ -234,6 +235,7 @@ class ZapretVpnService : VpnService() {
         Dbg.log("VPN", "остановка")
         teardown()
         _running.value = false
+        _zapretEnabled.value = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -243,17 +245,23 @@ class ZapretVpnService : VpnService() {
     override fun onDestroy() {
         teardown()
         _running.value = false
+        _zapretEnabled.value = false
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(runZapret: Boolean, runSstp: Boolean): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Zapret Mobile", NotificationManager.IMPORTANCE_LOW)
         )
+        val title = when {
+            runZapret && runSstp -> "Запрет DPI + SSTP VPN активно"
+            runSstp -> "SSTP VPN активно"
+            else -> "Запрет DPI активно"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Zapret Mobile работает")
+            .setContentTitle(title)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .build()
@@ -267,7 +275,15 @@ class ZapretVpnService : VpnService() {
         private const val MTU = 8500
         private const val TUN_ADDR = "198.18.0.1"
         private const val DNS_ADDR = "198.18.0.2"
+
+        private val _zapretEnabled = MutableStateFlow(false)
+        val zapretEnabled: StateFlow<Boolean> = _zapretEnabled
+
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
+
+        fun setZapretEnabled(enabled: Boolean) {
+            _zapretEnabled.value = enabled
+        }
     }
 }

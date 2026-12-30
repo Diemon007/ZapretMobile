@@ -20,12 +20,12 @@ import app.zapretmobile.sstp.SstpState
 import app.zapretmobile.ui.AppsScreen
 import app.zapretmobile.ui.LogsScreen
 import app.zapretmobile.ui.MainScreen
+import app.zapretmobile.ui.SettingsScreen
 import app.zapretmobile.ui.SitesScreen
-import app.zapretmobile.ui.SstpScreen
 import app.zapretmobile.ui.TelegramScreen
 import app.zapretmobile.ui.ZapretTheme
 
-enum class Screen { MAIN, APPS, SITES, TELEGRAM, SSTP, LOGS }
+enum class Screen { MAIN, SETTINGS, APPS, SITES, TELEGRAM, LOGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -54,17 +54,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             ZapretTheme {
                 val running by ZapretVpnService.running.collectAsState()
+                val zapretActive by ZapretVpnService.zapretEnabled.collectAsState()
                 val lines by Dbg.lines.collectAsState()
                 val mode by Settings.mode.collectAsState()
                 val selectedProfile by Settings.profile.collectAsState()
                 val tgRunning by TgProxyService.running.collectAsState()
-                val tgStats by TgProxyService.stats.collectAsState()
                 val sstpState by SstpManager.state.collectAsState()
                 val sstpRunning = sstpState == SstpState.CONNECTED
 
                 when (screen) {
                     Screen.MAIN -> MainScreen(
-                        running = running,
+                        running = running && zapretActive,
                         tgRunning = tgRunning,
                         sstpRunning = sstpRunning,
                         mode = mode,
@@ -73,14 +73,51 @@ class MainActivity : ComponentActivity() {
                         onMode = { Settings.setMode(it); applyIfRunning() },
                         onOpenApps = { isVpnTabForAppsOrSites = false; screen = Screen.APPS },
                         onOpenSites = { isVpnTabForAppsOrSites = false; screen = Screen.SITES },
-                        onOpenTelegram = { screen = Screen.TELEGRAM },
-                        onOpenSstp = { screen = Screen.SSTP },
-                        onOpenLogs = { screen = Screen.LOGS },
-                        onToggle = {
-                            Dbg.log("UI", "нажатие, running=$running")
-                            if (running) stopVpn() else requestStart()
+                        onOpenSettings = { screen = Screen.SETTINGS },
+                        onToggleZapret = {
+                            val nextZapret = !zapretActive
+                            ZapretVpnService.setZapretEnabled(nextZapret)
+                            if (nextZapret) {
+                                requestStart()
+                            } else if (Settings.sstpEnabled.value) {
+                                applyIfRunning()
+                            } else {
+                                stopVpn()
+                            }
+                        },
+                        onToggleSstp = {
+                            val host = Settings.sstpHost.value.trim()
+                            val user = Settings.sstpUsername.value.trim()
+                            if (!Settings.sstpEnabled.value && (host.isEmpty() || user.isEmpty())) {
+                                android.widget.Toast.makeText(
+                                    this,
+                                    "Укажите адрес сервера и логин SSTP в настройках",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                                screen = Screen.SETTINGS
+                            } else {
+                                val nextSstp = !Settings.sstpEnabled.value
+                                Settings.setSstpEnabled(nextSstp)
+                                if (nextSstp) {
+                                    requestStart()
+                                } else if (zapretActive) {
+                                    applyIfRunning()
+                                } else {
+                                    stopVpn()
+                                }
+                            }
+                        },
+                        onToggleTg = {
+                            if (tgRunning) stopTg() else startTg()
                         }
                     )
+                    Screen.SETTINGS -> {
+                        BackHandler { closeSubScreen() }
+                        SettingsScreen(
+                            onOpenLogs = { screen = Screen.LOGS },
+                            onBack = ::closeSubScreen
+                        )
+                    }
                     Screen.APPS -> {
                         BackHandler { closeSubScreen() }
                         AppsScreen(
@@ -95,19 +132,11 @@ class MainActivity : ComponentActivity() {
                             onBack = ::closeSubScreen
                         )
                     }
-                    Screen.SSTP -> {
-                        BackHandler { closeSubScreen() }
-                        SstpScreen(
-                            onOpenAppsVpn = { isVpnTabForAppsOrSites = true; screen = Screen.APPS },
-                            onOpenSitesVpn = { isVpnTabForAppsOrSites = true; screen = Screen.SITES },
-                            onBack = ::closeSubScreen
-                        )
-                    }
                     Screen.TELEGRAM -> {
                         BackHandler { screen = Screen.MAIN }
                         TelegramScreen(
                             running = tgRunning,
-                            stats = tgStats,
+                            stats = TgProxyService.stats.collectAsState().value,
                             link = Settings.tgLink(TgProxyService.PORT),
                             onToggle = { on -> if (on) startTg() else stopTg() },
                             onBack = { screen = Screen.MAIN }
@@ -150,10 +179,12 @@ class MainActivity : ComponentActivity() {
     private fun installCrashLogger() {
         Dbg.init(this)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            Dbg.log("CRASH", "${t.name}: $e\n" + e.stackTrace.take(8).joinToString("\n"))
-            prev?.uncaughtException(t, e)
-        }
+        Thread.setDefaultUncaughtExceptionHandler(object : Thread.UncaughtExceptionHandler {
+            override fun uncaughtException(t: Thread, e: Throwable) {
+                Dbg.log("CRASH", "${t.name}: $e\n" + e.stackTrace.take(8).joinToString("\n"))
+                prev?.uncaughtException(t, e)
+            }
+        })
     }
 
     private fun requestStart() {

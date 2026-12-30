@@ -4,16 +4,19 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -57,24 +60,17 @@ fun AppsScreen(
     }
 
     val subtitle = if (currentMode == Mode.ALLOW) "Защищается только выбранное (Белый список)"
-                   else "Исключения: эти приложения работают напрямую (Черный список)"
+                   else "Исключения: эти приложения работают напрямую без защиты (Черный список)"
 
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp)) {
-        // Фиксированная шапка, чтобы не было прыжков интерфейса
-        Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
-                Text("Выбор приложений", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            }
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.height(24.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                Text(subtitle, color = TextDim, fontSize = 11.sp, maxLines = 1)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Green) }
+            Text("Выбор приложений", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // Переключатель вкладок Запрет DPI / SSTP VPN
+        // Вкладки: Запрет (DPI) vs SSTP VPN
         TabRow(
             selectedTabIndex = if (isVpnTab) 1 else 0,
             containerColor = Panel,
@@ -83,16 +79,70 @@ fun AppsScreen(
             Tab(
                 selected = !isVpnTab,
                 onClick = { isVpnTab = false },
-                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim) }
+                text = { Text("Запрет (DPI)", color = if (!isVpnTab) Green else TextDim, fontWeight = FontWeight.Bold) }
             )
             Tab(
                 selected = isVpnTab,
                 onClick = { isVpnTab = true },
-                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim) }
+                text = { Text("SSTP VPN", color = if (isVpnTab) Green else TextDim, fontWeight = FontWeight.Bold) }
             )
         }
 
+        Spacer(Modifier.height(12.dp))
+
+        // Переключатель режима (Черный список vs Белый список)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Panel)
+                .border(1.dp, Stroke, RoundedCornerShape(10.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == Mode.EXCLUDE) Green.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable {
+                        if (isVpnTab) Settings.setSstpMode(Mode.EXCLUDE) else Settings.setMode(Mode.EXCLUDE)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Черный список",
+                    color = if (currentMode == Mode.EXCLUDE) Green else TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == Mode.ALLOW) Green.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable {
+                        if (isVpnTab) Settings.setSstpMode(Mode.ALLOW) else Settings.setMode(Mode.ALLOW)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Белый список",
+                    color = if (currentMode == Mode.ALLOW) Green else TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
+
+        Text(subtitle, color = TextDim, fontSize = 11.sp, maxLines = 1)
+
+        Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
             value = query,

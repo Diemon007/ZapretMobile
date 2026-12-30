@@ -33,9 +33,9 @@ internal class IPTerminal(private val bridge: SstpBridge) {
                 InetAddress.getByAddress(bridge.currentProposedDNS).also {
                     bridge.builder.addDnsServer(it)
                 }
-            } else {
-                bridge.builder.addDnsServer("1.1.1.1")
             }
+            bridge.builder.addDnsServer("1.1.1.1")
+            bridge.builder.addDnsServer("8.8.8.8")
 
             bridge.builder.addRoute("0.0.0.0", 0)
         }

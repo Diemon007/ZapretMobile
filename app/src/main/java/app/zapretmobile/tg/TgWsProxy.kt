@@ -179,7 +179,7 @@ class TgWsProxy(
         var allRedirects = true
         fun attempt(ip: String, d: String): WsConn? {
             if ((ipBad[ip] ?: 0L) > System.currentTimeMillis()) return null
-            val r = WsConn.connect(ip, d, 4000)
+            val r = WsConn.connect(ip, d, 4000, socks())
             if (r.conn != null) {
                 lastGood[tag] = ip to d
                 return r.conn

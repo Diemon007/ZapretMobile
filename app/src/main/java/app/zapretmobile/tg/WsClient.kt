@@ -4,6 +4,7 @@ import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
@@ -105,12 +106,18 @@ class WsConn private constructor(private val sock: SSLSocket, private val inp: I
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         /** TCP на [ip]:443, TLS с SNI = [domain], затем апгрейд до WebSocket. */
-        fun connect(ip: String, domain: String, timeoutMs: Int): WsResult {
+        fun connect(ip: String, domain: String, timeoutMs: Int, socksProxy: InetSocketAddress? = null): WsResult {
             val raw = Socket()
             try {
                 raw.tcpNoDelay = true
-                raw.connect(InetSocketAddress(ip, 443), timeoutMs)
-                raw.soTimeout = timeoutMs
+                if (socksProxy != null) {
+                    raw.connect(socksProxy, timeoutMs)
+                    raw.soTimeout = timeoutMs
+                    socks5Connect(raw, ip, 443)
+                } else {
+                    raw.connect(InetSocketAddress(ip, 443), timeoutMs)
+                    raw.soTimeout = timeoutMs
+                }
                 val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(raw, domain, 443, true) as SSLSocket
                 ssl.startHandshake()
@@ -132,35 +139,47 @@ class WsConn private constructor(private val sock: SSLSocket, private val inp: I
                 ssl.outputStream.write(req.toByteArray(Charsets.ISO_8859_1))
                 ssl.outputStream.flush()
 
-                // читаем заголовки ответа побайтно, чтобы не съесть начало кадров
                 val ins = ssl.inputStream
                 val head = ByteArrayOutputStream()
                 var tail = 0
                 while (tail != 0x0d0a0d0a) {
                     val b = ins.read()
-                    if (b < 0) {
-                        ssl.close()
-                        return WsResult(null, 0, "соединение закрыто при апгрейде")
-                    }
+                    if (b < 0) break
                     head.write(b)
-                    tail = (tail shl 8) or b
-                    if (head.size() > 16384) {
-                        ssl.close()
-                        return WsResult(null, 0, "слишком длинный ответ")
-                    }
+                    tail = ((tail shl 8) or (b and 0xff))
                 }
-                val status = head.toString("ISO-8859-1").lineSequence().first()
-                    .split(" ").getOrNull(1)?.toIntOrNull() ?: 0
+                val resp = head.toString("ISO-8859-1")
+                val status = resp.lines().firstOrNull()?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: 0
                 if (status != 101) {
                     ssl.close()
-                    return WsResult(null, status, "HTTP $status")
+                    return WsResult(null, status, "HTTP статус $status")
                 }
-                ssl.soTimeout = 0
-                return WsResult(WsConn(ssl, ins), 101, null)
+                return WsResult(WsConn(ssl, ins), status, null)
             } catch (e: Exception) {
                 runCatching { raw.close() }
-                return WsResult(null, 0, e.javaClass.simpleName + ": " + (e.message ?: ""))
+                return WsResult(null, 0, e.message ?: e.toString())
             }
+        }
+
+        private fun socks5Connect(s: Socket, ip: String, port: Int) {
+            val o = s.getOutputStream()
+            val i = s.getInputStream()
+            o.write(byteArrayOf(5, 1, 0))
+            o.flush()
+            val r1 = ByteArray(2)
+            if (!readFully(i, r1) || r1[0].toInt() != 5 || r1[1].toInt() != 0) error("SOCKS: отказ в рукопожатии")
+            val addr = InetAddress.getByName(ip).address
+            o.write(byteArrayOf(5, 1, 0, 1) + addr + byteArrayOf((port shr 8).toByte(), (port and 0xff).toByte()))
+            o.flush()
+            val r2 = ByteArray(4)
+            if (!readFully(i, r2) || r2[1].toInt() != 0) error("SOCKS: connect отклонён")
+            val skip = when (r2[3].toInt()) {
+                1 -> 4 + 2
+                4 -> 16 + 2
+                3 -> (i.read() and 0xff) + 2
+                else -> error("SOCKS: неизвестный тип адреса")
+            }
+            readFully(i, ByteArray(skip))
         }
     }
 }

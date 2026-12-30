@@ -43,7 +43,7 @@ internal class SstpBridge(internal val service: ZapretVpnService, internal val b
     internal val HOME_PASSWORD = Settings.sstpPassword.value
     internal val PPP_MRU = 1500
     internal val PPP_MTU = 1500
-    internal val PPP_AUTH_PROTOCOLS = setOf(Settings.sstpAuthProtocol.value)
+    internal val PPP_AUTH_PROTOCOLS = setOf("MSCHAPv2", "PAP", "EAP-MSCHAPv2", Settings.sstpAuthProtocol.value)
     internal val PPP_IPv4_ENABLED = true
     internal val PPP_IPv6_ENABLED = false
 
@@ -62,7 +62,7 @@ internal class SstpBridge(internal val service: ZapretVpnService, internal val b
     internal val currentProposedDNS = ByteArray(4)
 
     internal fun isEnabled(authProtocol: String): Boolean {
-        return authProtocol == Settings.sstpAuthProtocol.value || authProtocol in PPP_AUTH_PROTOCOLS
+        return true
     }
 
     internal fun attachSSLTerminal() {

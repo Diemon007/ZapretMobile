@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -23,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zapretmobile.BypassProfile
 import app.zapretmobile.BypassProfiles
+import app.zapretmobile.Settings
+import app.zapretmobile.sstp.SstpManager
+import app.zapretmobile.sstp.SstpState
 
 enum class Mode { EXCLUDE, ALLOW }
 
@@ -39,58 +44,179 @@ fun MainScreen(
     onMode: (Mode) -> Unit,
     onOpenApps: () -> Unit,
     onOpenSites: () -> Unit,
-    onOpenTelegram: () -> Unit,
-    onOpenSstp: () -> Unit,
-    onOpenLogs: () -> Unit,
-    onToggle: () -> Unit
+    onOpenSettings: () -> Unit,
+    onToggleZapret: () -> Unit,
+    onToggleSstp: () -> Unit,
+    onToggleTg: () -> Unit
 ) {
+    val scrollState = rememberScrollState()
+    val sstpState by SstpManager.state.collectAsState()
+    val lastError by SstpManager.lastError.collectAsState()
+    val sstpEnabled by Settings.sstpEnabled.collectAsState()
+    val sstpMode by Settings.sstpMode.collectAsState()
+
     Column(
-        Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .systemBarsPadding()
+            .padding(16.dp)
+            .verticalScroll(scrollState),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.Filled.VpnKey, active = sstpRunning, onClick = onOpenSstp)
-            Spacer(Modifier.width(8.dp))
-            RoundIcon(Icons.AutoMirrored.Filled.Send, active = tgRunning, onClick = onOpenTelegram)
+        // Шапка: Иконки Ключ (SSTP), Telegram (Прокси), Шестерёнка (Настройки)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Zapret Mobile", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RoundIcon(
+                    icon = Icons.Filled.VpnKey,
+                    active = sstpRunning || sstpEnabled,
+                    onClick = onToggleSstp,
+                    title = if (sstpRunning) "SSTP Включён" else "Включить SSTP"
+                )
+                Spacer(Modifier.width(8.dp))
+                RoundIcon(
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    active = tgRunning,
+                    onClick = onToggleTg,
+                    title = if (tgRunning) "TG Прокси Активен" else "Включить TG Прокси"
+                )
+                Spacer(Modifier.width(8.dp))
+                RoundIcon(
+                    icon = Icons.Filled.Settings,
+                    active = false,
+                    onClick = onOpenSettings,
+                    title = "Настройки"
+                )
+            }
         }
-        Spacer(Modifier.height(8.dp))
+
+        Spacer(Modifier.height(16.dp))
+
+        // Статус Запрет DPI и компактный статус SSTP VPN
         Text(
-            if (running) "Включён: ${selectedProfile.name}" else "Выключен",
-            color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+            if (running) "Запрет DPI: ${selectedProfile.name}" else "Запрет DPI: Выключен",
+            color = TextMain,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(24.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(52.dp))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { PowerButton(running, onToggle) }
-            ModeSwitch(mode, onMode)
-        }
-        Spacer(Modifier.height(8.dp))
         Text(
-            when (mode) {
-                Mode.EXCLUDE -> "Весь трафик защищается. Указанные приложения и сайты работают напрямую."
-                Mode.ALLOW -> "Защищаются только указанные приложения и сайты. Всё остальное напрямую."
+            when (sstpState) {
+                SstpState.CONNECTED -> "SSTP VPN: Подключено"
+                SstpState.CONNECTING -> "SSTP VPN: Подключение..."
+                SstpState.ERROR -> {
+                    val err = lastError ?: "Ошибка"
+                    val shortErr = when {
+                        err.contains("Неверный адрес") || err.contains("Unknown host") -> "Неверный адрес сервера"
+                        err.contains("Таймаут") || err.contains("Timeout") -> "Таймаут соединения"
+                        err.contains("логин или пароль") -> "Неверный логин или пароль"
+                        err.contains("сертификат") -> "Ошибка SSL-сертификата"
+                        else -> "Ошибка подключения"
+                    }
+                    "SSTP VPN: $shortErr"
+                }
+                else -> if (sstpEnabled) "SSTP VPN: Включение..." else "SSTP VPN: Выключен"
             },
-            color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center
+            color = if (sstpRunning) Green else if (sstpState == SstpState.ERROR) Color(0xFFFF8A80) else TextDim,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(24.dp))
+
+        Spacer(Modifier.height(20.dp))
+
+        // Идеально симметричный ряд: Слева режим VPN, по центру круглая кнопка Запрета, Справа режим Запрета
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("VPN", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                ModeSwitch(sstpMode) { Settings.setSstpMode(it) }
+            }
+
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                PowerButton(running, onToggleZapret)
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Запрет", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                ModeSwitch(mode, onMode)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                when (sstpMode) {
+                    Mode.EXCLUDE -> "VPN: Черный список"
+                    Mode.ALLOW -> "VPN: Белый список"
+                },
+                color = TextDim,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Start
+            )
+            Text(
+                when (mode) {
+                    Mode.EXCLUDE -> "Запрет: Черный список"
+                    Mode.ALLOW -> "Запрет: Белый список"
+                },
+                color = TextDim,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         ProfileDropdown(selectedProfile, BypassProfiles.all, onProfileChange)
+
         Spacer(Modifier.height(12.dp))
-        
-        val appsTitle = if (mode == Mode.EXCLUDE) "Исключить приложения" else "Выбранные приложения"
-        val appsSub = if (mode == Mode.EXCLUDE) "Приложения, работающие напрямую" else "Защищать только эти программы"
-        WideButtonWithSub(appsTitle, appsSub, onOpenApps)
-        
-        Spacer(Modifier.height(8.dp))
-        
-        val sitesTitle = if (mode == Mode.EXCLUDE) "Исключить сайты" else "Выбранные сайты"
-        val sitesSub = if (mode == Mode.EXCLUDE) "Сайты, работающие напрямую" else "Защищать только эти домены"
-        WideButtonWithSub(sitesTitle, sitesSub, onOpenSites)
-        
-        Spacer(Modifier.height(8.dp))
-        WideButtonWithSub("Системные логи", "Просмотр отладочных сообщений", onOpenLogs)
-        Spacer(Modifier.weight(1f))
-        
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onOpenApps,
+                colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = TextMain),
+                modifier = Modifier.weight(1f).border(1.dp, Stroke, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Apps, null, tint = Green, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Приложения", fontWeight = FontWeight.Medium)
+                }
+            }
+
+            Button(
+                onClick = onOpenSites,
+                colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = TextMain),
+                modifier = Modifier.weight(1f).border(1.dp, Stroke, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Language, null, tint = Green, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Сайты", fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         val context = androidx.compose.ui.platform.LocalContext.current
         val pInfo = remember {
             try {
@@ -124,12 +250,15 @@ fun MainScreen(
 private fun PowerButton(running: Boolean, onClick: () -> Unit) {
     val glow = if (running) Green else Stroke
     Box(
-        Modifier.size(190.dp)
+        Modifier
+            .size(190.dp)
             .background(Brush.radialGradient(listOf(glow.copy(alpha = 0.35f), Color.Transparent)), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.size(140.dp).clip(CircleShape)
+            Modifier
+                .size(140.dp)
+                .clip(CircleShape)
                 .background(Brush.verticalGradient(if (running) listOf(Green, GreenDark) else listOf(Panel, Bg)))
                 .border(2.dp, if (running) Green else Stroke, CircleShape)
                 .clickable(onClick = onClick),
@@ -144,7 +273,11 @@ private fun PowerButton(running: Boolean, onClick: () -> Unit) {
 private fun ModeSwitch(mode: Mode, onChange: (Mode) -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     Column(
-        Modifier.clip(shape).background(Panel).border(1.dp, Stroke, shape).padding(4.dp),
+        Modifier
+            .clip(shape)
+            .background(Panel)
+            .border(1.dp, Stroke, shape)
+            .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(
@@ -154,9 +287,11 @@ private fun ModeSwitch(mode: Mode, onChange: (Mode) -> Unit) {
             val sel = m == mode
             IconButton(
                 onClick = { onChange(m) },
-                modifier = Modifier.size(44.dp).clip(CircleShape)
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .background(if (sel) Green.copy(alpha = 0.25f) else Color.Transparent)
-            ) { Icon(icon, null, tint = if (sel) Green else TextDim) }
+            ) { Icon(icon, null, tint = if (sel) Green else TextDim, modifier = Modifier.size(20.dp)) }
         }
     }
 }
@@ -170,9 +305,13 @@ private fun ProfileDropdown(
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Row(
-            Modifier.fillMaxWidth().clip(card).background(Panel)
+            Modifier
+                .fillMaxWidth()
+                .clip(card)
+                .background(Panel)
                 .border(1.dp, Green.copy(alpha = 0.6f), card)
-                .clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                .clickable { open = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -218,25 +357,18 @@ private fun ProfileDropdown(
 }
 
 @Composable
-private fun WideButtonWithSub(title: String, subtitle: String, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().clip(card).background(Panel).border(1.dp, Stroke, card)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Column {
-            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-            Text(subtitle, color = TextDim, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun RoundIcon(icon: ImageVector, active: Boolean = true, onClick: () -> Unit) {
+private fun RoundIcon(icon: ImageVector, active: Boolean = true, onClick: () -> Unit, title: String = "") {
     val borderColor = if (active) Green.copy(alpha = 0.6f) else Stroke
     val iconTint = if (active) Green else TextDim
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Panel)
-            .border(1.dp, borderColor, CircleShape).clickable(onClick = onClick),
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Panel)
+            .border(1.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, null, tint = iconTint) }
+    ) {
+        Icon(icon, contentDescription = title, tint = iconTint)
+    }
 }

@@ -90,14 +90,14 @@ object Settings {
         _sstpEnabled.value = p.getBoolean("sstp_enabled", false)
         val rawSstpMode = p.getString("sstp_mode", "") ?: ""
         _sstpMode.value = if (rawSstpMode == "ALLOW") Mode.ALLOW else Mode.EXCLUDE
-        _sstpAutoFallback.value = p.getBoolean("sstp_auto_fallback", true)
+        _sstpAutoFallback.value = p.getBoolean("sstp_auto_fallback", false)
         _sstpHost.value = p.getString("sstp_host", "") ?: ""
         _sstpPort.value = p.getInt("sstp_port", 443)
         _sstpUsername.value = p.getString("sstp_username", "") ?: ""
         _sstpPassword.value = p.getString("sstp_password", "") ?: ""
         _sstpAuthProtocol.value = p.getString("sstp_auth_protocol", "MSCHAPv2") ?: "MSCHAPv2"
-        _sstpUseByeDpi.value = p.getBoolean("sstp_use_byedpi", true)
-        _sstpVerifyCert.value = p.getBoolean("sstp_verify_cert", true)
+        _sstpUseByeDpi.value = p.getBoolean("sstp_use_byedpi", false)
+        _sstpVerifyCert.value = p.getBoolean("sstp_verify_cert", false)
         _sstpCustomSni.value = p.getString("sstp_custom_sni", "") ?: ""
         _sstpAppsOnly.value = p.getStringSet("sstp_apps_only", emptySet())?.toSet() ?: emptySet()
         _sstpAppsSkip.value = p.getStringSet("sstp_apps_skip", emptySet())?.toSet() ?: emptySet()
@@ -144,15 +144,24 @@ object Settings {
     }
 
     fun setSstpCredentials(host: String, port: Int, user: String, pass: String) {
-        _sstpHost.value = host
-        _sstpPort.value = port
-        _sstpUsername.value = user
-        _sstpPassword.value = pass
+        var cleanHost = host.trim()
+        cleanHost = cleanHost.removePrefix("https://").removePrefix("http://")
+        cleanHost = cleanHost.substringBefore('/').substringBefore('?')
+        var finalPort = port
+        if (cleanHost.contains(':')) {
+            val parts = cleanHost.split(':')
+            cleanHost = parts[0]
+            parts[1].toIntOrNull()?.let { finalPort = it }
+        }
+        _sstpHost.value = cleanHost
+        _sstpPort.value = finalPort
+        _sstpUsername.value = user.trim()
+        _sstpPassword.value = pass.trim()
         sp?.edit()
-            ?.putString("sstp_host", host)
-            ?.putInt("sstp_port", port)
-            ?.putString("sstp_username", user)
-            ?.putString("sstp_password", pass)
+            ?.putString("sstp_host", cleanHost)
+            ?.putInt("sstp_port", finalPort)
+            ?.putString("sstp_username", user.trim())
+            ?.putString("sstp_password", pass.trim())
             ?.apply()
     }
 
