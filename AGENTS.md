@@ -109,7 +109,7 @@
 
 * **`BypassProfiles.kt`**: Реестр преднастроенных сценариев (профилей) обхода DPI.
   * Хранит список доступных профилей (`GENERAL_ALT`, `YOUTUBE_DISCORD`, `DISCORD_MEDIA`, `TELEGRAM_DOH`, `SIMPLE_SPLIT`, `FAKE_TLS`) с русскоязычными наименованиями и подробными описаниями назначения.
-  * Профиль по умолчанию — `GENERAL_ALT` (`Основной (General ALT)`).
+  * Профиль `TELEGRAM_DOH` содержит агрессивную фрагментацию TLS (`-t 1+s`) для стабильного проксирования медиа Telegram. Остальные профили (включая `GENERAL_ALT`) используют «мягкие» настройки для обеспечения совместимости с веб-сайтами и магазинами приложений (Epic Games, Steam).
 
 * **`TgProxyService.kt`**: Фоновая служба `Service` для Telegram-прокси.
   * **Жизненный цикл**: Запускается независимым Foreground Service с уведомлением `NotificationChannel("tgproxy")`.
