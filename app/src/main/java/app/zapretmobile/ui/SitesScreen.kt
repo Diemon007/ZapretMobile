@@ -59,6 +59,18 @@ fun SitesScreen(
         )
         if (mode == Mode.APPS) return@Column
         Spacer(Modifier.height(8.dp))
+        if (mode == Mode.LISTS) {
+            ElevatedButton(
+                onClick = {
+                    val n = app.zapretmobile.Settings.addTelegramDefaults(Mode.LISTS)
+                    msg = if (n > 0) "Добавлено доменов Telegram: $n" else "Домены Telegram уже в списке"
+                },
+                modifier = Modifier.padding(bottom = 8.dp),
+                colors = ButtonDefaults.elevatedButtonColors(containerColor = Color(0xFF1E293B), contentColor = Green)
+            ) {
+                Text("✈ + Домены Telegram", fontSize = 12.sp)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text,

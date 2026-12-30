@@ -53,10 +53,17 @@ class TgWsProxy(
         }
     }
 
+    private val wsPool = ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<WsConn>>()
+
     fun stop() {
         runCatching { server?.close() }
         server = null
         pool.shutdownNow()
+        wsPool.values.forEach { q -> q.forEach { runCatching { it.close() } }; q.clear() }
+        wsPool.clear()
+        wsFailUntil.clear()
+        ipBad.clear()
+        lastGood.clear()
     }
 
     private fun stats() = onStats(wsCount.get(), tcpCount.get(), failCount.get())
@@ -66,14 +73,14 @@ class TgWsProxy(
         var up: Socket? = null
         try {
             client.tcpNoDelay = true
-            client.soTimeout = 10_000
+            client.soTimeout = 8_000
             val cin = client.getInputStream()
             val cout = client.getOutputStream()
             val hs = ByteArray(64)
             if (!readFully(cin, hs)) return
             val h = Mtproto.parseHandshake(hs, secret)
             if (h == null) {
-                if (seen.add("bad-hs")) log("рукопожатие отклонено: неверный secret или это не Telegram")
+                if (seen.add("bad-hs")) log("рукопожатие отклонено: неверный secret или невалидный пакет MTProto")
                 return
             }
             client.soTimeout = 0
@@ -112,20 +119,54 @@ class TgWsProxy(
     // ---------- WebSocket ----------
 
     private val wsIps = mapOf(
-        1 to listOf("149.154.167.220", "149.154.174.100"),
-        2 to listOf("149.154.167.220"),
-        3 to listOf("149.154.167.220", "149.154.174.100"),
-        4 to listOf("149.154.167.220"),
-        5 to listOf("149.154.167.220", "149.154.170.100")
+        1 to listOf("149.154.167.220", "149.154.174.100", "149.154.175.50"),
+        2 to listOf("149.154.167.220", "149.154.167.51", "91.108.56.161"),
+        3 to listOf("149.154.167.220", "149.154.174.100", "149.154.175.100"),
+        4 to listOf("149.154.167.220", "149.154.167.91", "91.108.56.130"),
+        5 to listOf("149.154.167.220", "149.154.170.100", "149.154.171.5")
     )
 
     private val ipBad = ConcurrentHashMap<String, Long>()
 
+    private fun getPooledWs(tag: String): WsConn? {
+        val q = wsPool[tag] ?: return null
+        while (true) {
+            val conn = q.poll() ?: return null
+            if (!conn.isClosed) return conn
+            runCatching { conn.close() }
+        }
+    }
+
+    private fun prewarmWs(dc: Int, media: Boolean, tag: String) {
+        val q = wsPool.getOrPut(tag) { java.util.concurrent.ConcurrentLinkedQueue() }
+        if (q.size >= 2) return
+        pool.execute {
+            runCatching {
+                connectWsDirect(dc, media, tag)?.let { q.add(it) }
+            }
+        }
+    }
+
     private fun connectWs(dc: Int, media: Boolean, tag: String): WsConn? {
+        getPooledWs(tag)?.let {
+            prewarmWs(dc, media, tag)
+            return it
+        }
+        val conn = connectWsDirect(dc, media, tag)
+        if (conn != null) prewarmWs(dc, media, tag)
+        return conn
+    }
+
+    private fun connectWsDirect(dc: Int, media: Boolean, tag: String): WsConn? {
         val wsDc = if (dc == 203) 2 else dc
         val ips = wsIps[wsDc] ?: return null
         val now = System.currentTimeMillis()
         if ((wsFailUntil[tag] ?: 0L) > now) return null
+
+        // Если все системные IP временно помечены как сбойные, авто-сбрасываем черный список
+        if (ips.all { (ipBad[it] ?: 0L) > now }) {
+            ips.forEach { ipBad.remove(it) }
+        }
 
         val domains = if (media) listOf("kws$wsDc-1.web.telegram.org", "kws$wsDc.web.telegram.org")
         else listOf("kws$wsDc.web.telegram.org", "kws$wsDc-1.web.telegram.org")
@@ -133,14 +174,16 @@ class TgWsProxy(
         var allRedirects = true
         fun attempt(ip: String, d: String): WsConn? {
             if ((ipBad[ip] ?: 0L) > System.currentTimeMillis()) return null
-            val r = WsConn.connect(ip, d, 5000)
+            val r = WsConn.connect(ip, d, 4000)
             if (r.conn != null) {
                 lastGood[tag] = ip to d
                 return r.conn
             }
             if (r.status !in 300..399) allRedirects = false
-            // адрес не отвечает: не тратим на него время ближайшие 3 минуты
-            if (r.error?.contains("Timeout") == true) ipBad[ip] = System.currentTimeMillis() + 180_000L
+            // Таймаут или отказ: помечаем IP недоступным на короткое время (40 сек)
+            if (r.error?.contains("Timeout") == true || r.error?.contains("Refused") == true) {
+                ipBad[ip] = System.currentTimeMillis() + 40_000L
+            }
             if (seen.add("wsfail-$tag-$ip-$d")) log("$tag: WebSocket $d через $ip: ${r.error}")
             return null
         }
@@ -150,8 +193,9 @@ class TgWsProxy(
         for (d in domains) for (ip in ips) attempt(ip, d)?.let { return it }
         for (d in domains) for (ip in resolveIps(d)) if (ip !in ips) attempt(ip, d)?.let { return it }
 
-        // не пытаемся снова сразу: редирект означает, что WS закрыт надолго
-        wsFailUntil[tag] = now + if (allRedirects) 300_000L else 30_000L
+        // Адаптивный таймаут блокировки WS-тега: 15 сек для медиа, 45 сек для обычных
+        val cd = if (media) (if (allRedirects) 30_000L else 15_000L) else (if (allRedirects) 120_000L else 45_000L)
+        wsFailUntil[tag] = now + cd
         return null
     }
 
@@ -172,14 +216,32 @@ class TgWsProxy(
         return out.toList()
     }
 
-    /** DNS-over-HTTPS у Cloudflare (JSON). Нужен, если системный DNS отдаёт неверные адреса. */
+    /** Мульти-DoH резолвер (Cloudflare, Google, AdGuard) */
     private fun dohResolve(domain: String): List<String> {
-        val c = URL("https://1.1.1.1/dns-query?name=$domain&type=A").openConnection() as HttpsURLConnection
-        c.setRequestProperty("accept", "application/dns-json")
-        c.connectTimeout = 3000
-        c.readTimeout = 3000
-        val body = c.inputStream.bufferedReader().use { it.readText() }
-        return Regex("\"data\":\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\"").findAll(body).map { it.groupValues[1] }.toList()
+        val out = LinkedHashSet<String>()
+        val dohUrls = listOf(
+            "https://1.1.1.1/dns-query?name=$domain&type=A",
+            "https://dns.google/resolve?name=$domain&type=A",
+            "https://dns.adguard-dns.com/resolve?name=$domain&type=A"
+        )
+        for (urlStr in dohUrls) {
+            runCatching {
+                val c = URL(urlStr).openConnection() as HttpsURLConnection
+                c.setRequestProperty("accept", "application/dns-json")
+                c.connectTimeout = 2500
+                c.readTimeout = 2500
+                if (c.responseCode == 200) {
+                    val body = c.inputStream.bufferedReader().use { it.readText() }
+                    val ips = Regex("\"data\":\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\"").findAll(body).map { it.groupValues[1] }.toList()
+                    if (ips.isNotEmpty()) {
+                        out.addAll(ips)
+                        return@runCatching
+                    }
+                }
+            }
+            if (out.isNotEmpty()) break
+        }
+        return out.toList()
     }
 
     private fun bridgeWs(
@@ -222,29 +284,35 @@ class TgWsProxy(
     // ---------- TCP-запасной путь ----------
 
     private val tcpIps = mapOf(
-        1 to "149.154.175.50", 2 to "149.154.167.51", 3 to "149.154.175.100",
-        4 to "149.154.167.91", 5 to "149.154.171.5", 203 to "91.105.192.100"
+        1 to listOf("149.154.175.50", "149.154.167.220"),
+        2 to listOf("149.154.167.51", "149.154.167.220", "91.108.56.161"),
+        3 to listOf("149.154.175.100", "149.154.167.220"),
+        4 to listOf("149.154.167.91", "149.154.167.220", "91.108.56.130"),
+        5 to listOf("149.154.171.5", "149.154.170.100"),
+        203 to listOf("91.105.192.100")
     )
 
     private fun connectTcp(dc: Int): Socket? {
-        val ip = tcpIps[dc] ?: return null
-        val s = Socket()
-        return try {
-            s.tcpNoDelay = true
-            val sp = socks()
-            if (sp != null) {
-                s.connect(sp, 5000)
-                s.soTimeout = 5000
-                socks5Connect(s, ip, 443)
-            } else {
-                s.connect(InetSocketAddress(ip, 443), 8000)
+        val ips = tcpIps[dc] ?: return null
+        val sp = socks()
+        for (ip in ips) {
+            val s = Socket()
+            try {
+                s.tcpNoDelay = true
+                if (sp != null) {
+                    s.connect(sp, 4000)
+                    s.soTimeout = 4000
+                    socks5Connect(s, ip, 443)
+                } else {
+                    s.connect(InetSocketAddress(ip, 443), 5000)
+                }
+                s.soTimeout = 0
+                return s
+            } catch (e: Exception) {
+                runCatching { s.close() }
             }
-            s.soTimeout = 0
-            s
-        } catch (e: Exception) {
-            runCatching { s.close() }
-            null
         }
+        return null
     }
 
     private fun socks5Connect(s: Socket, ip: String, port: Int) {
@@ -307,3 +375,4 @@ class TgWsProxy(
         }
     }
 }
+

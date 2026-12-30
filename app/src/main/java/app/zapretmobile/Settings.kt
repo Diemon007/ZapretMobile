@@ -60,6 +60,9 @@ object Settings {
     fun setMode(m: Mode) {
         _mode.value = m
         sp?.edit()?.putString("mode", m.name)?.apply()
+        if (m == Mode.LISTS && _sitesOnly.value.isEmpty()) {
+            addTelegramDefaults(Mode.LISTS)
+        }
     }
 
     fun setProfile(prof: BypassProfile) {
@@ -94,6 +97,22 @@ object Settings {
         val next = flow.value - site
         flow.value = next
         sp?.edit()?.putStringSet(key, next.toSet())?.apply()
+    }
+
+    val telegramDefaultDomains = listOf(
+        "telegram.org",
+        "t.me",
+        "telegram.me",
+        "web.telegram.org",
+        "kws1.web.telegram.org",
+        "kws2.web.telegram.org",
+        "kws3.web.telegram.org",
+        "kws4.web.telegram.org",
+        "kws5.web.telegram.org"
+    )
+
+    fun addTelegramDefaults(mode: Mode = Mode.LISTS): Int {
+        return addSites(mode, telegramDefaultDomains.joinToString(" "))
     }
 
     private val domainRe =

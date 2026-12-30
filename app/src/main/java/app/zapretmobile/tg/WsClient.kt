@@ -92,6 +92,9 @@ class WsConn private constructor(private val sock: SSLSocket, private val inp: I
         }
     }
 
+    val isClosed: Boolean
+        get() = sock.isClosed || !sock.isConnected || sock.isInputShutdown || sock.isOutputShutdown
+
     override fun close() {
         runCatching { sock.close() }
     }

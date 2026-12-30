@@ -37,7 +37,7 @@ object BypassProfiles {
         id = "telegram_doh",
         name = "Telegram и DoH",
         description = "Усиленный обход для шлюзов Telegram и Cloudflare DoH",
-        args = "-o1 -s1 -d1 -r1+s -a1 -As -o1 -s1 -d1 -r1+s -a1".split(" ")
+        args = "-t 1+s -o1 -s1 -d1 -r1+s -a1 -As -t 1+s -o1 -s1 -d1 -r1+s -a1".split(" ")
     )
 
     val SIMPLE_SPLIT = BypassProfile(

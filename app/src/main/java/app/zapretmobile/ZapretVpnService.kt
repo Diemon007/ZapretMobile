@@ -68,7 +68,12 @@ class ZapretVpnService : VpnService() {
             .setMtu(MTU)
             .addAddress(TUN_ADDR, 32)
             .addRoute("0.0.0.0", 0)          // IPv4-трафик в туннель
+            .addAddress("fd00::1", 128)      // Перехват IPv6 для защиты от утечек на 4G/LTE
+            .addRoute("::", 0)               // IPv6-маршрут в туннель
             .addDnsServer(DNS_ADDR)          // DNS отвечает сам hev (mapdns)
+            .addDisallowedApplication("com.google.android.gms") // Исключаем сервисы Google для проверки связи
+            .addDisallowedApplication("com.android.vending")
+            .addDisallowedApplication("com.android.chrome") // Chrome часто использует свой стек, пусть ходит напрямую если надо
         if (mode == Mode.APPS) {
             // в туннель попадают только выбранные приложения (само наше приложение не в списке)
             only.forEach { runCatching { b.addAllowedApplication(it) } }
@@ -143,6 +148,7 @@ class ZapretVpnService : VpnService() {
                 tunnel:
                   mtu: $MTU
                   ipv4: $TUN_ADDR
+                  ipv6: 'fd00::1'
                 socks5:
                   port: ${ByeDpiRunner.PORT}
                   address: 127.0.0.1
