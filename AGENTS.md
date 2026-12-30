@@ -196,6 +196,7 @@
 * **`app/build.gradle.kts`**:
   * `compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`.
   * `ndk { abiFilters += listOf("arm64-v8a") }` — целевая архитектура `arm64-v8a`.
+  * **Автоматическое увеличение версии**: Использует файл `version.properties` для хранения и автоматического инкремента `versionCode` на +1 при каждой сборке в `app/build.gradle.kts` с формированием `versionName` в формате `1.0.<versionCode>`.
   * **`packaging { jniLibs { useLegacyPackaging = true } }`**: **Критически важный параметр**. Принуждает Gradle распаковывать нативные библиотеки (включая бинарник `libciadpi.so`) на файловую систему устройства при установке APK. Без этого флага `ProcessBuilder` не сможет запустить `libciadpi.so` из-за ограничений безопасности Android 10+ (`W^X` policy).
   * **`externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }`**: Компиляция исходного C-кода `byedpi` в `libciadpi.so`.
 * **`hev/build.gradle.kts`**: Сборка нативного модуля `hev-socks5-tunnel` через ndk-build / Android.mk.

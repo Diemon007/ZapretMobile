@@ -1,8 +1,23 @@
+import java.util.Properties
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val versionPropertiesFile = file("version.properties")
+val versionProps = Properties()
+if (versionPropertiesFile.exists()) {
+    versionProps.load(FileInputStream(versionPropertiesFile))
+}
+var currentCode = versionProps.getProperty("versionCode", "1").toInt()
+
+// Инкрементируем при любой сборке/оценке gradle
+currentCode++
+versionProps.setProperty("versionCode", currentCode.toString())
+versionProps.store(versionPropertiesFile.outputStream(), null)
 
 android {
     namespace = "app.zapretmobile"
@@ -12,8 +27,8 @@ android {
         applicationId = "app.zapretmobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = currentCode
+        versionName = "1.0.$currentCode"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

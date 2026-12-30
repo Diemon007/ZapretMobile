@@ -79,6 +79,34 @@ fun MainScreen(
         WideButton("Менеджер сайтов", onOpenSites)
         Spacer(Modifier.height(8.dp))
         WideButton("Логи", onOpenLogs)
+        Spacer(Modifier.weight(1f))
+        
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val pInfo = remember {
+            try {
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        val vName = pInfo?.versionName ?: "1.0"
+        val buildDate = remember {
+            try {
+                val ai = context.packageManager.getApplicationInfo(context.packageName, 0)
+                val apkFile = java.io.File(ai.sourceDir)
+                val sdf = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+                sdf.format(java.util.Date(apkFile.lastModified()))
+            } catch (e: Exception) {
+                "Неизвестно"
+            }
+        }
+        Text(
+            "Версия $vName от $buildDate",
+            color = TextDim,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(8.dp))
     }
 }
 
