@@ -36,7 +36,7 @@ android {
         targetSdk = 35
         versionCode = currentCode
         versionName = "1.0.$currentCode"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     buildTypes {

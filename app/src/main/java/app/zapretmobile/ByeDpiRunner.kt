@@ -12,11 +12,19 @@ import kotlin.concurrent.thread
 class ByeDpiRunner(private val ctx: Context) {
 
     private var proc: Process? = null
+    @Volatile private var shouldRun = false
+    @Volatile private var lastArgs: List<String> = emptyList()
 
     val alive: Boolean get() = proc?.isAlive == true
 
     fun start(args: List<String>) {
         stop()
+        shouldRun = true
+        lastArgs = args
+        launch(args)
+    }
+
+    private fun launch(args: List<String>) {
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libciadpi.so")
         Dbg.log(TAG, "файл: ${bin.absolutePath} есть=${bin.exists()} exec=${bin.canExecute()}")
         if (!bin.exists()) {
@@ -51,7 +59,13 @@ class ByeDpiRunner(private val ctx: Context) {
                 } catch (_: java.io.IOException) {
                     // поток закрыт при остановке процесса, это нормально
                 }
-                Dbg.log(TAG, "процесс завершён, код=${runCatching { p.waitFor() }.getOrNull()}")
+                val code = runCatching { p.waitFor() }.getOrNull()
+                Dbg.log(TAG, "процесс завершён, код=$code")
+                if (shouldRun && proc === p) {
+                    Dbg.log(TAG, "перезапуск ByeDPI через 500 мс...")
+                    Thread.sleep(500)
+                    if (shouldRun && proc === p) launch(lastArgs)
+                }
             }
         } catch (e: Exception) {
             Dbg.log(TAG, "ОШИБКА запуска: $e")
@@ -59,6 +73,7 @@ class ByeDpiRunner(private val ctx: Context) {
     }
 
     fun stop() {
+        shouldRun = false
         proc?.destroyForcibly()
         runCatching { proc?.waitFor() }
         proc = null

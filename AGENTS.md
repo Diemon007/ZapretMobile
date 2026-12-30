@@ -104,7 +104,8 @@
     * Выбранный профиль: аргументы текущего активного `BypassProfile` из `Settings.profile`.
     * В режиме `ALL`: если есть сайты-исключения `sitesSkip`, формирует `hosts_skip.txt` и вызывает `withoutHosts()` (добавляет `-H hosts_skip.txt -An` перед профилем).
     * В режиме `LISTS`: формирует `hosts_only.txt` и вызывает `withHosts()` (внедряет `-H hosts_only.txt` перед каждым блоком `--auto` / `-A`).
-  * **Отладочный поток**: Запускает `ciadpi` с флагом `-x 1`. Считывает stdout/stderr процесса, фильтрует служебные логи (`isNoise`) и транслирует важные события в `DomainTracker.feed(line)`.
+  * **Отладочный поток и Watchdog**: Запускает `ciadpi` с флагом `-x 1`. Считывает stdout/stderr процесса, фильтрует служебные логи (`isNoise`) и транслирует важные события в `DomainTracker.feed(line)`. При неожиданном завершении процесса во время работы VPN автоматически перезапускает его через 500 мс.
+  * **Ожидание готовности (`waitReady`)**: Перед запуском `hev-socks5-tunnel` проверяет доступность порта `127.0.0.1:1080`.
   * **Самодиагностика (`selfTest`)**: Позволяет выполнить тестовое HTTPS-подключение напрямую (`Proxy.NO_PROXY`) и через SOCKS5 (`127.0.0.1:1080`) для сравнения кодов ответа и размера данных.
 
 * **`BypassProfiles.kt`**: Реестр преднастроенных сценариев (профилей) обхода DPI.
@@ -112,7 +113,7 @@
   * Профиль `TELEGRAM_DOH` содержит агрессивную фрагментацию TLS (`-t 1+s`) для стабильного проксирования медиа Telegram. Остальные профили (включая `GENERAL_ALT`) используют «мягкие» настройки для обеспечения совместимости с веб-сайтами и магазинами приложений (Epic Games, Steam).
 
 * **`TgProxyService.kt`**: Фоновая служба `Service` для Telegram-прокси.
-  * **Жизненный цикл**: Запускается независимым Foreground Service с уведомлением `NotificationChannel("tgproxy")`.
+  * **Жизненный цикл**: Запускается независимым Foreground Service с уведомлением `NotificationChannel("tgproxy")`. Подписывается на `ConnectivityManager.NetworkCallback` (требует `ACCESS_NETWORK_STATE`) и при смене сети вызывает `resetNetworkState()` у `TgWsProxy`.
   * **Инициализация**: Создаёт и запускает экземпляр `TgWsProxy` на порту `1443`. Если VPN активен, передаёт ссылку на SOCKS5-порт (`127.0.0.1:1080`) в качестве резервного пути.
   * **Реактивная статистика**: Обновляет `StateFlow` с информацией о количестве активных соединений WebSocket, TCP и ошибок.
 
@@ -195,8 +196,8 @@
 * **`build.gradle.kts` (root)**: Плагины `com.android.application`, `org.jetbrains.kotlin.android`, `org.jetbrains.kotlin.plugin.compose`.
 * **`app/build.gradle.kts`**:
   * `compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`.
-  * `ndk { abiFilters += listOf("arm64-v8a") }` — целевая архитектура `arm64-v8a`.
-  * **Автоматическое увеличение версии**: Использует файл `version.properties` для хранения и автоматического инкремента `versionCode` на +1 при каждой сборке в `app/build.gradle.kts` с формированием `versionName` в формате `1.0.<versionCode>`.
+  * `ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }` — поддерживаемые архитектуры.
+  * **Автоматическое увеличение версии**: Использует файл `version.properties` для хранения и инкремента `versionCode` на +1 при реальной сборке (`assemble*` / `bundle*`) в `app/build.gradle.kts` с формированием `versionName` в формате `1.0.<versionCode>`.
   * **`packaging { jniLibs { useLegacyPackaging = true } }`**: **Критически важный параметр**. Принуждает Gradle распаковывать нативные библиотеки (включая бинарник `libciadpi.so`) на файловую систему устройства при установке APK. Без этого флага `ProcessBuilder` не сможет запустить `libciadpi.so` из-за ограничений безопасности Android 10+ (`W^X` policy).
   * **`externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }`**: Компиляция исходного C-кода `byedpi` в `libciadpi.so`.
 * **`hev/build.gradle.kts`**: Сборка нативного модуля `hev-socks5-tunnel` через ndk-build / Android.mk.

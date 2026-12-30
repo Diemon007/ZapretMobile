@@ -59,6 +59,11 @@ class TgWsProxy(
         runCatching { server?.close() }
         server = null
         pool.shutdownNow()
+        resetNetworkState()
+    }
+
+    /** Сбрасывает пул WebSocket и кэш недоступных IP при смене сети (Wi-Fi <-> LTE). */
+    fun resetNetworkState() {
         wsPool.values.forEach { q -> q.forEach { runCatching { it.close() } }; q.clear() }
         wsPool.clear()
         wsFailUntil.clear()

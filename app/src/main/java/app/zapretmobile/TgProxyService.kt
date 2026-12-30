@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -18,6 +20,7 @@ import java.net.InetSocketAddress
 class TgProxyService : Service() {
 
     private var proxy: TgWsProxy? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,6 +57,7 @@ class TgProxyService : Service() {
             p.start()
             proxy = p
             _running.value = true
+            registerNetCallback()
             Dbg.log("TG", "прокси слушает 127.0.0.1:$PORT")
         } catch (e: Exception) {
             Dbg.log("TG", "ОШИБКА запуска (порт $PORT занят?): $e")
@@ -62,7 +66,30 @@ class TgProxyService : Service() {
         }
     }
 
+    private fun registerNetCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                proxy?.resetNetworkState()
+            }
+            override fun onLost(network: Network) {
+                proxy?.resetNetworkState()
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        }
+    }
+
+    private fun unregisterNetCallback() {
+        val cb = netCallback ?: return
+        netCallback = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+
     private fun stopProxy() {
+        unregisterNetCallback()
         proxy?.stop()
         proxy = null
         _running.value = false
@@ -73,6 +100,7 @@ class TgProxyService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetCallback()
         proxy?.stop()
         proxy = null
         _running.value = false
