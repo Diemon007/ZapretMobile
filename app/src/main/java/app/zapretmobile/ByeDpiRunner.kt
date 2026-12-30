@@ -60,7 +60,24 @@ class ByeDpiRunner(private val ctx: Context) {
 
     fun stop() {
         proc?.destroyForcibly()
+        runCatching { proc?.waitFor() }
         proc = null
+    }
+
+    /** Ждёт, пока ByeDPI начнёт слушать 127.0.0.1:PORT (до 2 секунд). */
+    fun waitReady(timeoutMs: Long = 2000L): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline && alive) {
+            try {
+                java.net.Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", PORT), 100)
+                    return true
+                }
+            } catch (_: Exception) {
+                Thread.sleep(50)
+            }
+        }
+        return false
     }
 
     /** Открывает страницу напрямую и через ByeDPI, чтобы сравнить. Вызывать не из главного потока. */

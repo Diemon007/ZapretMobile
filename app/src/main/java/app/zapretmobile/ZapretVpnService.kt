@@ -92,11 +92,15 @@ class ZapretVpnService : VpnService() {
         Dbg.log("VPN", "туннель поднят")
         alive = true
         runner.start(buildArgs(mode))
-        startTunnel(fd)
         _running.value = true
 
         val g = ++gen
         thread {
+            if (!runner.waitReady()) {
+                Dbg.log("VPN", "предупреждение: ByeDPI не ответил на порту ${ByeDpiRunner.PORT} за 2с")
+            }
+            if (!alive || g != gen) return@thread
+            startTunnel(fd)
             try {
                 while (alive && g == gen) {
                     Thread.sleep(5000)
@@ -192,11 +196,7 @@ class ZapretVpnService : VpnService() {
     override fun onRevoke() = stopVpn()
 
     override fun onDestroy() {
-        alive = false
-        runCatching { TProxyService.TProxyStopService() }
-        runner.stop()
-        tun?.close()
-        tun = null
+        teardown()
         _running.value = false
         super.onDestroy()
     }

@@ -17,6 +17,9 @@ object Dbg {
 
     private var file: File? = null
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val fileExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dbg-log").apply { isDaemon = true }
+    }
 
     /** Файл: /sdcard/Android/data/app.zapretmobile/files/zapret.log (виден в Device Explorer) */
     @Synchronized
@@ -35,11 +38,13 @@ object Dbg {
         }
     }
 
-    @Synchronized
     fun log(tag: String, msg: String) {
         Log.i(tag, msg)
         val line = "${fmt.format(Date())} [$tag] $msg"
         _lines.update { (it + line).takeLast(200) }
-        runCatching { file?.appendText(line + "\n") }
+        val target = file ?: return
+        fileExecutor.execute {
+            runCatching { target.appendText(line + "\n") }
+        }
     }
 }

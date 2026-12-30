@@ -14,10 +14,17 @@ if (versionPropertiesFile.exists()) {
 }
 var currentCode = versionProps.getProperty("versionCode", "1").toInt()
 
-// Инкрементируем при любой сборке/оценке gradle
-currentCode++
-versionProps.setProperty("versionCode", currentCode.toString())
-versionProps.store(versionPropertiesFile.outputStream(), null)
+// Инкрементируем versionCode только при реальной сборке (assemble/bundle), а не при Gradle Sync
+gradle.taskGraph.whenReady {
+    val isBuild = allTasks.any {
+        it.name.startsWith("assemble") || it.name.startsWith("bundle")
+    }
+    if (isBuild) {
+        val nextCode = currentCode + 1
+        versionProps.setProperty("versionCode", nextCode.toString())
+        versionProps.store(versionPropertiesFile.outputStream(), null)
+    }
+}
 
 android {
     namespace = "app.zapretmobile"
