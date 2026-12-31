@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.zapretmobile.sstp.SstpManager
+import app.zapretmobile.sstp.SstpState
 import app.zapretmobile.ui.Mode
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,10 @@ class ZapretVpnService : VpnService() {
         if (intent?.action == ACTION_STOP) {
             stopVpn()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_UPDATE_ZAPRET) {
+            updateZapretDpi()
+            return START_STICKY
         }
         if (intent?.action == ACTION_RESTART) {
             teardown()
@@ -92,6 +97,33 @@ class ZapretVpnService : VpnService() {
                 stopVpn()
             }
         }
+    }
+
+    fun updateZapretDpi() {
+        val runZapret = _zapretEnabled.value
+        val runSstp = Settings.sstpEnabled.value
+        val isSstpActive = sstpManager != null && SstpManager.state.value != SstpState.DISCONNECTED && SstpManager.state.value != SstpState.ERROR
+
+        if (isSstpActive && runSstp) {
+            if (runZapret) {
+                val mode = Settings.mode.value
+                runner.start(buildArgs(mode))
+                Dbg.log("VPN", "Горячее обновление ByeDPI при активном SSTP VPN")
+            } else {
+                runner.stop()
+                Dbg.log("VPN", "Отключение ByeDPI при активном SSTP VPN")
+            }
+            updateNotification(runZapret, runSstp)
+            return
+        }
+
+        teardown()
+        startVpn()
+    }
+
+    private fun updateNotification(runZapret: Boolean, runSstp: Boolean) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIF_ID, buildNotification(runZapret, runSstp))
     }
 
     private fun startSstpVpn(alsoRunZapret: Boolean) {
@@ -288,6 +320,7 @@ class ZapretVpnService : VpnService() {
     companion object {
         const val ACTION_STOP = "app.zapretmobile.STOP"
         const val ACTION_RESTART = "app.zapretmobile.RESTART"
+        const val ACTION_UPDATE_ZAPRET = "app.zapretmobile.UPDATE_ZAPRET"
         private const val CHANNEL_ID = "vpn"
         private const val NOTIF_ID = 1
         private const val MTU = 8500

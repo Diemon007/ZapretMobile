@@ -164,17 +164,17 @@ class MainActivity : ComponentActivity() {
 
     private fun closeSubScreen() {
         screen = Screen.MAIN
-        if (Settings.consumePendingChanges()) {
-            applyIfRunning()
-        }
+        applyIfRunning()
     }
 
-    /** Если VPN уже включён, перезапускаем его с новыми настройками. */
+    /** Если VPN уже включён, обновляем настройки. При изменениях Запрета — без лишнего переподключения SSTP VPN. */
     private fun applyIfRunning() {
-        Settings.consumePendingChanges()
+        val (sstpChanged, zapretChanged) = Settings.consumePendingChangesTypes()
+        if (!sstpChanged && !zapretChanged) return
         if (ZapretVpnService.running.value) {
+            val action = if (sstpChanged) ZapretVpnService.ACTION_RESTART else ZapretVpnService.ACTION_UPDATE_ZAPRET
             startService(
-                Intent(this, ZapretVpnService::class.java).setAction(ZapretVpnService.ACTION_RESTART)
+                Intent(this, ZapretVpnService::class.java).setAction(action)
             )
         }
     }

@@ -16,15 +16,32 @@ object Settings {
     private var sp: SharedPreferences? = null
 
     @Volatile
-    private var _pendingChanges = false
+    private var _sstpChanged = false
 
-    fun markChanged() {
-        _pendingChanges = true
+    @Volatile
+    private var _zapretChanged = false
+
+    fun markSstpChanged() {
+        _sstpChanged = true
+    }
+
+    fun markZapretChanged() {
+        _zapretChanged = true
+    }
+
+    data class PendingChanges(val sstpChanged: Boolean, val zapretChanged: Boolean)
+
+    fun consumePendingChangesTypes(): PendingChanges {
+        val res = PendingChanges(_sstpChanged, _zapretChanged)
+        _sstpChanged = false
+        _zapretChanged = false
+        return res
     }
 
     fun consumePendingChanges(): Boolean {
-        val ret = _pendingChanges
-        _pendingChanges = false
+        val ret = _sstpChanged || _zapretChanged
+        _sstpChanged = false
+        _zapretChanged = false
         return ret
     }
 
@@ -134,7 +151,7 @@ object Settings {
     fun setMode(m: Mode) {
         if (_mode.value != m) {
             _mode.value = m
-            markChanged()
+            markZapretChanged()
             sp?.edit()?.putString("mode", m.name)?.apply()
         }
     }
@@ -142,7 +159,7 @@ object Settings {
     fun setProfile(prof: BypassProfile) {
         if (_profile.value.id != prof.id) {
             _profile.value = prof
-            markChanged()
+            markZapretChanged()
             sp?.edit()?.putString("profile_id", prof.id)?.apply()
         }
     }
@@ -155,7 +172,7 @@ object Settings {
     fun setSstpMode(m: Mode) {
         if (_sstpMode.value != m) {
             _sstpMode.value = m
-            markChanged()
+            markSstpChanged()
             sp?.edit()?.putString("sstp_mode", m.name)?.apply()
         }
     }
@@ -176,7 +193,7 @@ object Settings {
             parts[1].toIntOrNull()?.let { finalPort = it }
         }
         if (_sstpHost.value != cleanHost || _sstpPort.value != finalPort || _sstpUsername.value != user.trim() || _sstpPassword.value != pass.trim()) {
-            markChanged()
+            markSstpChanged()
         }
         _sstpHost.value = cleanHost
         _sstpPort.value = finalPort
@@ -192,7 +209,7 @@ object Settings {
 
     fun setSstpAdvanced(authProtocol: String, useByeDpi: Boolean, verifyCert: Boolean, customSni: String) {
         if (_sstpAuthProtocol.value != authProtocol || _sstpVerifyCert.value != verifyCert || _sstpCustomSni.value != customSni) {
-            markChanged()
+            markSstpChanged()
         }
         _sstpAuthProtocol.value = authProtocol
         _sstpUseByeDpi.value = useByeDpi
@@ -214,7 +231,7 @@ object Settings {
         val cur = flow.value
         val next = if (pkg in cur) cur - pkg else cur + pkg
         flow.value = next
-        markChanged()
+        if (isVpn) markSstpChanged() else markZapretChanged()
         sp?.edit()?.putStringSet(key, next)?.apply()
     }
 
@@ -229,7 +246,7 @@ object Settings {
         val added = next.size - cur.size
         if (added > 0) {
             flow.value = next
-            markChanged()
+            if (isVpn) markSstpChanged() else markZapretChanged()
             sp?.edit()?.putStringSet(key, next.toSet())?.apply()
         }
         return added
@@ -242,7 +259,7 @@ object Settings {
                   else (if (mode == Mode.ALLOW) "sites" else "sites_skip")
         val next = flow.value - site
         flow.value = next
-        markChanged()
+        if (isVpn) markSstpChanged() else markZapretChanged()
         sp?.edit()?.putStringSet(key, next.toSet())?.apply()
     }
 
