@@ -77,10 +77,10 @@ class MainActivity : ComponentActivity() {
                         onToggleZapret = {
                             val nextZapret = !zapretActive
                             ZapretVpnService.setZapretEnabled(nextZapret)
-                            if (nextZapret) {
-                                requestStart()
-                            } else if (Settings.sstpEnabled.value) {
+                            if (ZapretVpnService.running.value) {
                                 applyIfRunning()
+                            } else if (nextZapret || Settings.sstpEnabled.value) {
+                                requestStart()
                             } else {
                                 stopVpn()
                             }
@@ -98,10 +98,10 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 val nextSstp = !Settings.sstpEnabled.value
                                 Settings.setSstpEnabled(nextSstp)
-                                if (nextSstp) {
-                                    requestStart()
-                                } else if (zapretActive) {
+                                if (ZapretVpnService.running.value) {
                                     applyIfRunning()
+                                } else if (nextSstp || zapretActive) {
+                                    requestStart()
                                 } else {
                                     stopVpn()
                                 }
@@ -164,11 +164,14 @@ class MainActivity : ComponentActivity() {
 
     private fun closeSubScreen() {
         screen = Screen.MAIN
-        applyIfRunning()
+        if (Settings.consumePendingChanges()) {
+            applyIfRunning()
+        }
     }
 
     /** Если VPN уже включён, перезапускаем его с новыми настройками. */
     private fun applyIfRunning() {
+        Settings.consumePendingChanges()
         if (ZapretVpnService.running.value) {
             startService(
                 Intent(this, ZapretVpnService::class.java).setAction(ZapretVpnService.ACTION_RESTART)

@@ -15,6 +15,19 @@ import kotlinx.coroutines.flow.StateFlow
 object Settings {
     private var sp: SharedPreferences? = null
 
+    @Volatile
+    private var _pendingChanges = false
+
+    fun markChanged() {
+        _pendingChanges = true
+    }
+
+    fun consumePendingChanges(): Boolean {
+        val ret = _pendingChanges
+        _pendingChanges = false
+        return ret
+    }
+
     // Общие режим и профиль Запрета DPI
     private val _mode = MutableStateFlow(Mode.EXCLUDE)
     private val _profile = MutableStateFlow(BypassProfiles.GENERAL_ALT)
@@ -33,14 +46,14 @@ object Settings {
     // Настройки SSTP VPN
     private val _sstpEnabled = MutableStateFlow(false)
     private val _sstpMode = MutableStateFlow(Mode.EXCLUDE)
-    private val _sstpAutoFallback = MutableStateFlow(true)
+    private val _sstpAutoFallback = MutableStateFlow(false)
     private val _sstpHost = MutableStateFlow("")
     private val _sstpPort = MutableStateFlow(443)
     private val _sstpUsername = MutableStateFlow("")
     private val _sstpPassword = MutableStateFlow("")
     private val _sstpAuthProtocol = MutableStateFlow("MSCHAPv2")
-    private val _sstpUseByeDpi = MutableStateFlow(true)
-    private val _sstpVerifyCert = MutableStateFlow(true)
+    private val _sstpUseByeDpi = MutableStateFlow(false)
+    private val _sstpVerifyCert = MutableStateFlow(false)
     private val _sstpCustomSni = MutableStateFlow("")
     private val _sstpAppsOnly = MutableStateFlow<Set<String>>(emptySet())
     private val _sstpAppsSkip = MutableStateFlow<Set<String>>(emptySet())
@@ -119,13 +132,19 @@ object Settings {
     fun tgLink(port: Int): String = "tg://proxy?server=127.0.0.1&port=$port&secret=dd${tgSecret()}"
 
     fun setMode(m: Mode) {
-        _mode.value = m
-        sp?.edit()?.putString("mode", m.name)?.apply()
+        if (_mode.value != m) {
+            _mode.value = m
+            markChanged()
+            sp?.edit()?.putString("mode", m.name)?.apply()
+        }
     }
 
     fun setProfile(prof: BypassProfile) {
-        _profile.value = prof
-        sp?.edit()?.putString("profile_id", prof.id)?.apply()
+        if (_profile.value.id != prof.id) {
+            _profile.value = prof
+            markChanged()
+            sp?.edit()?.putString("profile_id", prof.id)?.apply()
+        }
     }
 
     fun setSstpEnabled(enabled: Boolean) {
@@ -134,8 +153,11 @@ object Settings {
     }
 
     fun setSstpMode(m: Mode) {
-        _sstpMode.value = m
-        sp?.edit()?.putString("sstp_mode", m.name)?.apply()
+        if (_sstpMode.value != m) {
+            _sstpMode.value = m
+            markChanged()
+            sp?.edit()?.putString("sstp_mode", m.name)?.apply()
+        }
     }
 
     fun setSstpAutoFallback(fallback: Boolean) {
@@ -153,6 +175,9 @@ object Settings {
             cleanHost = parts[0]
             parts[1].toIntOrNull()?.let { finalPort = it }
         }
+        if (_sstpHost.value != cleanHost || _sstpPort.value != finalPort || _sstpUsername.value != user.trim() || _sstpPassword.value != pass.trim()) {
+            markChanged()
+        }
         _sstpHost.value = cleanHost
         _sstpPort.value = finalPort
         _sstpUsername.value = user.trim()
@@ -166,6 +191,9 @@ object Settings {
     }
 
     fun setSstpAdvanced(authProtocol: String, useByeDpi: Boolean, verifyCert: Boolean, customSni: String) {
+        if (_sstpAuthProtocol.value != authProtocol || _sstpVerifyCert.value != verifyCert || _sstpCustomSni.value != customSni) {
+            markChanged()
+        }
         _sstpAuthProtocol.value = authProtocol
         _sstpUseByeDpi.value = useByeDpi
         _sstpVerifyCert.value = verifyCert
@@ -186,6 +214,7 @@ object Settings {
         val cur = flow.value
         val next = if (pkg in cur) cur - pkg else cur + pkg
         flow.value = next
+        markChanged()
         sp?.edit()?.putStringSet(key, next)?.apply()
     }
 
@@ -197,9 +226,13 @@ object Settings {
         val parsed = raw.split(Regex("[\\s,;]+")).mapNotNull(::normalizeDomain)
         val cur = flow.value
         val next = (cur + parsed).toSortedSet().toList()
-        flow.value = next
-        sp?.edit()?.putStringSet(key, next.toSet())?.apply()
-        return next.size - cur.size
+        val added = next.size - cur.size
+        if (added > 0) {
+            flow.value = next
+            markChanged()
+            sp?.edit()?.putStringSet(key, next.toSet())?.apply()
+        }
+        return added
     }
 
     fun removeSite(mode: Mode, site: String, isVpn: Boolean = false) {
@@ -209,6 +242,7 @@ object Settings {
                   else (if (mode == Mode.ALLOW) "sites" else "sites_skip")
         val next = flow.value - site
         flow.value = next
+        markChanged()
         sp?.edit()?.putStringSet(key, next.toSet())?.apply()
     }
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 enum class SstpState {
     DISCONNECTED,
@@ -30,6 +31,8 @@ enum class SstpState {
 }
 
 class SstpManager(private val service: ZapretVpnService, private val builder: VpnService.Builder) {
+    val instanceId: String = UUID.randomUUID().toString()
+
     companion object {
         private val _state = MutableStateFlow(SstpState.DISCONNECTED)
         val state: StateFlow<SstpState> = _state
@@ -37,13 +40,23 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
         private val _lastError = MutableStateFlow<String?>(null)
         val lastError: StateFlow<String?> = _lastError
 
-        fun updateState(newState: SstpState, errorText: String? = null) {
+        @Volatile
+        private var activeInstanceId: String? = null
+
+        @Volatile
+        var isStopping = false
+            private set
+
+        fun updateState(instanceId: String?, newState: SstpState, errorText: String? = null) {
+            if (instanceId != null && instanceId != activeInstanceId) {
+                return
+            }
             _state.value = newState
             if (errorText != null) {
                 _lastError.value = errorText
                 Dbg.log("SSTP", "Ошибка VPN: $errorText")
             }
-            if (newState == SstpState.ERROR) {
+            if (newState == SstpState.ERROR && !isStopping) {
                 Settings.setSstpEnabled(false)
             }
         }
@@ -67,16 +80,20 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
 
     private fun attachHandler() {
         bridge.handler = CoroutineExceptionHandler { _, throwable ->
+            if (isStopping || instanceId != activeInstanceId) return@CoroutineExceptionHandler
             Dbg.log("SSTP", "Критическая ошибка SSTP: ${throwable.message}\n${throwable.stackTraceToString()}")
             kill(false) {
-                updateState(SstpState.ERROR, "Ошибка: ${throwable.localizedMessage ?: throwable.message}")
+                updateState(instanceId, SstpState.ERROR, "Ошибка: ${throwable.localizedMessage ?: throwable.message}")
+                service.onSstpFailed()
             }
         }
     }
 
     fun start() {
+        activeInstanceId = instanceId
+        isStopping = false
         attachHandler()
-        updateState(SstpState.CONNECTING, null)
+        updateState(instanceId, SstpState.CONNECTING, null)
 
         jobMain = service.scope.launch(bridge.handler) {
             bridge.attachSSLTerminal()
@@ -141,7 +158,8 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
                     if (!expectProceeded(Where.EAP, 15000L)) return@launch
                 }
                 else -> {
-                    updateState(SstpState.ERROR, "Неподдерживаемый метод аутентификации")
+                    updateState(instanceId, SstpState.ERROR, "Неподдерживаемый метод аутентификации")
+                    service.onSstpFailed()
                     return@launch
                 }
             }
@@ -171,7 +189,7 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
             }
 
             Dbg.log("SSTP", "SSTP VPN УСПЕШНО ПОДКЛЮЧЕН!")
-            updateState(SstpState.CONNECTED, null)
+            updateState(instanceId, SstpState.CONNECTED, null)
 
             expectProceeded(Where.SSTP_CONTROL, null)
         }
@@ -201,12 +219,18 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
 
         kill(false) {
             sstpClient?.sendLastPacket(lastPacketType)
-            updateState(SstpState.ERROR, errorDesc)
+            updateState(instanceId, SstpState.ERROR, errorDesc)
+            service.onSstpFailed()
         }
         return false
     }
 
     private fun translateError(where: Where, result: Result, supplement: String?): String {
+        if (where == Where.CHAP || where == Where.MSCHAPV2 || where == Where.PAP || where == Where.EAP) {
+            if (result == Result.ERR_TERMINATE_REQUESTED || result == Result.ERR_AUTHENTICATION_FAILED || result == Result.ERR_ABORT_REQUESTED) {
+                return "🔑 Ошибка входа: сервер отклонил логин или пароль. Проверьте учетные данные на сервере."
+            }
+        }
         val baseMsg = when (result) {
             Result.ERR_TIMEOUT -> "⌛ Таймаут: сервер не отвечает. Проверьте адрес сервера, порт и интернет-соединение."
             Result.ERR_AUTHENTICATION_FAILED -> "🔑 Ошибка входа: неверный логин или пароль. Перепроверьте учетные данные в настройках."
@@ -215,16 +239,22 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
             Result.ERR_INVALID_ADDRESS -> "🌐 Ошибка сети: сервер не назначил IP-адрес."
             Result.ERR_ABORT_REQUESTED -> "⚠️ Соединение разорвано со стороны сервера."
             Result.ERR_DISCONNECT_REQUESTED -> "🔌 Сервер завершил сеанс связи."
+            Result.ERR_TERMINATE_REQUESTED -> "🔑 Сервер отклонил авторизацию и завершил сеанс."
             else -> "❌ Ошибка на этапе [${where.name}]: ${result.name}"
         }
         return if (!supplement.isNullOrEmpty()) "$baseMsg\nДетали: $supplement" else baseMsg
     }
 
     fun stop() {
-        updateState(SstpState.DISCONNECTING, null)
+        if (instanceId == activeInstanceId) {
+            isStopping = true
+            updateState(instanceId, SstpState.DISCONNECTING, null)
+        }
         kill(false) {
             sstpClient?.sendLastPacket(SSTP_MESSAGE_TYPE_CALL_DISCONNECT)
-            updateState(SstpState.DISCONNECTED, null)
+            if (instanceId == activeInstanceId) {
+                updateState(instanceId, SstpState.DISCONNECTED, null)
+            }
         }
     }
 

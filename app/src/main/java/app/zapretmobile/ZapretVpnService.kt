@@ -74,9 +74,23 @@ class ZapretVpnService : VpnService() {
 
         if (runSstp) {
             startSstpVpn(runZapret)
-        }
-        if (runZapret) {
+        } else if (runZapret) {
             startByeDpiVpn()
+        }
+    }
+
+    fun onSstpFailed() {
+        scope.launch(Dispatchers.Main) {
+            val runZapret = _zapretEnabled.value
+            if (runZapret) {
+                Dbg.log("VPN", "SSTP сбоил. Авто-переключение на Запрет DPI.")
+                sstpManager?.stop()
+                sstpManager = null
+                startByeDpiVpn()
+            } else {
+                Dbg.log("VPN", "SSTP сбоил, Запрет DPI выключен. Остановка VPN.")
+                stopVpn()
+            }
         }
     }
 
@@ -99,7 +113,11 @@ class ZapretVpnService : VpnService() {
     }
 
     private fun startByeDpiVpn() {
-        if (tun != null) return
+        if (tun != null) {
+            runCatching { TProxyService.TProxyStopService() }
+            tun?.close()
+            tun = null
+        }
         val mode = Settings.mode.value
         val only = Settings.appsOnly.value.filter { it != packageName }
         val skip = Settings.appsSkip.value
