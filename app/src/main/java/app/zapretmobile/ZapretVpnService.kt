@@ -286,6 +286,8 @@ class ZapretVpnService : VpnService() {
         teardown()
         _running.value = false
         _zapretEnabled.value = false
+        Settings.setSstpEnabled(false)
+        SstpManager.updateState(null, SstpState.DISCONNECTED, null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -296,6 +298,8 @@ class ZapretVpnService : VpnService() {
         teardown()
         _running.value = false
         _zapretEnabled.value = false
+        Settings.setSstpEnabled(false)
+        SstpManager.updateState(null, SstpState.DISCONNECTED, null)
         scope.cancel()
         super.onDestroy()
     }

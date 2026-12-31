@@ -117,7 +117,11 @@ object Settings {
         _sitesSkip.value = (p.getStringSet("sites_skip", emptySet()) ?: emptySet()).sorted()
 
         // SSTP VPN
-        _sstpEnabled.value = p.getBoolean("sstp_enabled", false)
+        val isServiceRunning = ZapretVpnService.running.value
+        _sstpEnabled.value = if (isServiceRunning) p.getBoolean("sstp_enabled", false) else false
+        if (!isServiceRunning) {
+            p.edit().putBoolean("sstp_enabled", false).apply()
+        }
         val rawSstpMode = p.getString("sstp_mode", "") ?: ""
         _sstpMode.value = if (rawSstpMode == "ALLOW") Mode.ALLOW else Mode.EXCLUDE
         _sstpAutoFallback.value = p.getBoolean("sstp_auto_fallback", false)

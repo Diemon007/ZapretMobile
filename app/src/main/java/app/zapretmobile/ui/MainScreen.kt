@@ -74,7 +74,7 @@ fun MainScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RoundIcon(
                     icon = Icons.Filled.VpnKey,
-                    active = sstpRunning || sstpEnabled,
+                    active = sstpRunning || (sstpEnabled && sstpState != SstpState.DISCONNECTED && sstpState != SstpState.ERROR),
                     onClick = onToggleSstp,
                     title = if (sstpRunning) "SSTP Включён" else "Включить SSTP"
                 )
@@ -108,7 +108,7 @@ fun MainScreen(
         Text(
             when (sstpState) {
                 SstpState.CONNECTED -> "SSTP VPN: Подключено"
-                SstpState.CONNECTING -> "SSTP VPN: Подключение..."
+                SstpState.CONNECTING, SstpState.DISCONNECTING -> "SSTP VPN: Подключение..."
                 SstpState.ERROR -> {
                     val err = lastError ?: "Ошибка"
                     val shortErr = when {
@@ -120,7 +120,7 @@ fun MainScreen(
                     }
                     "SSTP VPN: $shortErr"
                 }
-                else -> if (sstpEnabled) "SSTP VPN: Включение..." else "SSTP VPN: Выключен"
+                else -> "SSTP VPN: Выключен"
             },
             color = if (sstpRunning) Green else if (sstpState == SstpState.ERROR) Color(0xFFFF8A80) else TextDim,
             fontWeight = FontWeight.Medium,
