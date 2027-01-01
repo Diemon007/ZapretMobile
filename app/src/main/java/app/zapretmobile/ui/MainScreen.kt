@@ -1,5 +1,7 @@
 package app.zapretmobile.ui
 
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,8 +18,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,6 +40,20 @@ import app.zapretmobile.sstp.SstpState
 enum class Mode { EXCLUDE, ALLOW }
 
 private val card = RoundedCornerShape(14.dp)
+
+private enum class HeaderButtonState {
+    INACTIVE,
+    CONNECTING,
+    CONNECTED,
+    ERROR
+}
+
+private data class HeaderButtonColors(
+    val bgGradient: List<Color>,
+    val borderColor: Color,
+    val iconTint: Color,
+    val glowColor: Color
+)
 
 @Composable
 fun MainScreen(
@@ -53,8 +75,16 @@ fun MainScreen(
     val scrollState = rememberScrollState()
     val sstpState by SstpManager.state.collectAsState()
     val lastError by SstpManager.lastError.collectAsState()
-    val sstpEnabled by Settings.sstpEnabled.collectAsState()
     val sstpMode by Settings.sstpMode.collectAsState()
+
+    val vpnButtonState = when {
+        sstpRunning || sstpState == SstpState.CONNECTED -> HeaderButtonState.CONNECTED
+        sstpState == SstpState.CONNECTING || sstpState == SstpState.DISCONNECTING -> HeaderButtonState.CONNECTING
+        sstpState == SstpState.ERROR -> HeaderButtonState.ERROR
+        else -> HeaderButtonState.INACTIVE
+    }
+
+    val tgButtonState = if (tgRunning) HeaderButtonState.CONNECTED else HeaderButtonState.INACTIVE
 
     Column(
         Modifier
@@ -72,24 +102,30 @@ fun MainScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Zapret Mobile", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundIcon(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((-2).dp)
+            ) {
+                HeaderIconButton(
                     icon = Icons.Filled.VpnKey,
-                    active = sstpRunning || (sstpEnabled && sstpState != SstpState.DISCONNECTED && sstpState != SstpState.ERROR),
+                    state = vpnButtonState,
                     onClick = onToggleSstp,
-                    title = if (sstpRunning) "SSTP Включён" else "Включить SSTP"
+                    title = when (vpnButtonState) {
+                        HeaderButtonState.CONNECTED -> "SSTP Включён"
+                        HeaderButtonState.CONNECTING -> "SSTP Подключение..."
+                        HeaderButtonState.ERROR -> "Ошибка SSTP"
+                        HeaderButtonState.INACTIVE -> "Включить SSTP"
+                    }
                 )
-                Spacer(Modifier.width(8.dp))
-                RoundIcon(
+                HeaderIconButton(
                     icon = Icons.AutoMirrored.Filled.Send,
-                    active = tgRunning,
+                    state = tgButtonState,
                     onClick = onToggleTg,
                     title = if (tgRunning) "TG Прокси Активен" else "Включить TG Прокси"
                 )
-                Spacer(Modifier.width(8.dp))
-                RoundIcon(
+                HeaderIconButton(
                     icon = Icons.Filled.Settings,
-                    active = false,
+                    state = HeaderButtonState.INACTIVE,
                     onClick = onOpenSettings,
                     title = "Настройки"
                 )
@@ -271,6 +307,149 @@ private fun PowerButton(running: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    state: HeaderButtonState,
+    onClick: () -> Unit,
+    title: String = ""
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "HeaderButtonAnim")
+
+    val rotationAngle by if (state == HeaderButtonState.CONNECTING) {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "Rotation"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val pulseAlpha by if (state == HeaderButtonState.CONNECTING) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.70f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "PulseAlpha"
+        )
+    } else {
+        remember { mutableFloatStateOf(0.45f) }
+    }
+
+    val iconScale by if (state == HeaderButtonState.CONNECTING) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.90f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(700, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "IconScale"
+        )
+    } else {
+        remember { mutableFloatStateOf(1.0f) }
+    }
+
+    val colors = when (state) {
+        HeaderButtonState.CONNECTED -> HeaderButtonColors(
+            bgGradient = listOf(Green, GreenDark),
+            borderColor = Green,
+            iconTint = Bg,
+            glowColor = Green.copy(alpha = 0.45f)
+        )
+        HeaderButtonState.CONNECTING -> HeaderButtonColors(
+            bgGradient = listOf(Color(0xFFFFC107), Color(0xFFF57C00)),
+            borderColor = Color(0xFFFFD54F),
+            iconTint = Bg,
+            glowColor = Color(0xFFFFB74D).copy(alpha = pulseAlpha)
+        )
+        HeaderButtonState.ERROR -> HeaderButtonColors(
+            bgGradient = listOf(Color(0xFFEF5350), Color(0xFFC62828)),
+            borderColor = Color(0xFFEF5350),
+            iconTint = Bg,
+            glowColor = Color(0xFFE57373).copy(alpha = 0.40f)
+        )
+        HeaderButtonState.INACTIVE -> HeaderButtonColors(
+            bgGradient = listOf(Panel, Bg),
+            borderColor = Stroke,
+            iconTint = TextDim,
+            glowColor = Color.Transparent
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .background(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.glowColor, Color.Transparent)
+                ),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(colors.bgGradient))
+                .border(1.5.dp, colors.borderColor, CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            if (state == HeaderButtonState.CONNECTING) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeWidth = 2.dp.toPx()
+                    val highlightColor = Color(0xFFFFF59D)
+                    val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                    val arcOffset = Offset(strokeWidth / 2f, strokeWidth / 2f)
+
+                    rotate(rotationAngle) {
+                        drawArc(
+                            color = highlightColor,
+                            startAngle = 0f,
+                            sweepAngle = 110f,
+                            useCenter = false,
+                            style = DrawStroke(width = strokeWidth, cap = StrokeCap.Round),
+                            size = arcSize,
+                            topLeft = arcOffset
+                        )
+                        drawArc(
+                            color = highlightColor.copy(alpha = 0.5f),
+                            startAngle = 180f,
+                            sweepAngle = 60f,
+                            useCenter = false,
+                            style = DrawStroke(width = strokeWidth, cap = StrokeCap.Round),
+                            size = arcSize,
+                            topLeft = arcOffset
+                        )
+                    }
+                }
+            }
+
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = colors.iconTint,
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModeSwitch(mode: Mode, onChange: (Mode) -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     Column(
@@ -354,22 +533,5 @@ private fun ProfileDropdown(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun RoundIcon(icon: ImageVector, active: Boolean = true, onClick: () -> Unit, title: String = "") {
-    val borderColor = if (active) Green.copy(alpha = 0.6f) else Stroke
-    val iconTint = if (active) Green else TextDim
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(Panel)
-            .border(1.dp, borderColor, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = title, tint = iconTint)
     }
 }
