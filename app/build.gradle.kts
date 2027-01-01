@@ -58,6 +58,10 @@ android {
     }
 }
 
+base {
+    archivesName.set("ZapretMobile-${android.defaultConfig.versionName}")
+}
+
 dependencies {
     implementation(project(":hev"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
