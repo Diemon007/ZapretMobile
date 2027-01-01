@@ -65,9 +65,14 @@
 4. **Автоматический фоллбек (Fail-Safe)**:
    * При сбое подключения SSTP VPN (`SstpState.ERROR`) `SstpManager` вызывает `service.onSstpFailed()`.
    * Если Запрет DPI включен (`_zapretEnabled == true`), служба мгновенно поднимает туннель Запрета DPI (`startByeDpiVpn()`), предотвращая остановку обработки трафика на устройстве.
-5. **Учет раздельных изменений (`Settings`)**:
+5. **Учет раздельных изменений и синхронизация состояний (`Settings` & `ZapretVpnService`)**:
    * Класс `Settings` раздельно отслеживает флаги `_sstpChanged` и `_zapretChanged`.
-   * При возврате с дочерних экранов («Приложения», «Сайты», «Настройки») через `closeSubScreen()` вызов `applyIfRunning()` выполняется только если параметры были действительно изменены.
+   * Метод `setSstpEnabled` мгновенно вызывает `markSstpChanged()`, а `ZapretVpnService.setZapretEnabled` вызывает `Settings.markZapretChanged()`.
+   * В `MainActivity.kt` переключатели `onToggleZapret` и `onToggleSstp` проверяют активность службы `ZapretVpnService.running.value`:
+     - Если оба компонента отключены (`!nextZapret && !sstpEnabled`), служба явно останавливается через `stopVpn()`.
+     - Если служба уже запущенна, изменения считываются через `consumePendingChangesTypes()`, и отправляется соответствующий Интент (`ACTION_UPDATE_ZAPRET` или `ACTION_RESTART`).
+     - Если Запрет запускается в режиме `ALLOW` с пустыми списками сайтов и приложений, выводится предупреждение (Toast), предотвращающее неявное завершение службы.
+   * При возврате с дочерних экранов («Приложения», «Сайты», «Настройки») через `closeSubScreen()` вызов `applyIfRunning()` отправляет команды только при наличии реальных изменений.
 
 ---
 
@@ -75,13 +80,19 @@
 
 ### 3.1. Основной Android-модуль (`app/src/main/java/app/zapretmobile`)
 
+* **`MainActivity.kt`**: Главный хост-контроллер экрана и навигации.
+  * Управляет подписками на состояние VPN (`running`, `zapretActive`, `sstpRunning`), переключением экранов, запросом разрешений на VpnService и уведомления.
+  * Реализует обработчики `onToggleZapret`, `onToggleSstp`, `onMode`, `onSstpMode`, `onProfileChange` с корректной диспетчеризацией интентов службы (`ACTION_UPDATE_ZAPRET`, `ACTION_RESTART`, `ACTION_STOP`).
+
 * **`ZapretVpnService.kt`**: Главная служба Android `VpnService`.
   * **Жизненный цикл**: Управляет созданием туннеля (`startVpn`), горячим обновлением Запрета DPI (`ACTION_UPDATE_ZAPRET`), полной пересборкой VPN при смене параметров SSTP (`ACTION_RESTART`) и корректным завершением (`stopVpn`, `teardown`, `onDestroy`).
+  * **Состояние**: Предоставляет `setZapretEnabled(enabled)`, автоматически помечающий `Settings.markZapretChanged()`.
   * **Совместный режим и фоллбек**: Позволяет одновременно запускать Запрет DPI (`_zapretEnabled`) и SSTP VPN (`Settings.sstpEnabled`). При ошибке SSTP выбывает в фоллбек `onSstpFailed()`.
   * **DNS и маршрутизация**: Настраивает `Builder` с MTU `8500`, маршрутами `0.0.0.0/0` и `::/0`, и DNS-серверами (`198.18.0.2`, `1.1.1.1`, `8.8.8.8`). Исключает само приложение ZapretMobile (`addDisallowedApplication`).
 
 * **`Settings.kt`**: Менеджер настроек на базе `SharedPreferences`.
   * Раздельно хранит и отслеживает изменения настроек Запрета DPI (`_zapretChanged`) и SSTP VPN (`_sstpChanged`).
+  * `setSstpEnabled(enabled)` вызывает `markSstpChanged()`, гарантируя синхронизацию.
   * Метод `consumePendingChangesTypes()` возвращает структуру `PendingChanges(sstpChanged, zapretChanged)` для выбора между `ACTION_RESTART` и `ACTION_UPDATE_ZAPRET`.
   * Нормализует учетные данные SSTP (`setSstpCredentials`), очищая хост от префиксов `http://`, `https://` и портов.
 
@@ -89,7 +100,7 @@
 
 * **`SstpManager.kt`**: Управляет автоматом состояний SSTP (`DISCONNECTED`, `CONNECTING`, `CONNECTED`, `DISCONNECTING`, `ERROR`).
   * Содержит жесткую привязку `instanceId` ↔ `activeInstanceId` для защиты от гонок состояний при асинхронном закрытии сокетов.
-  * Уведомляет службу через `service.onSstpFailed()` при выходе в `SstpState.ERROR`.
+  * Уведомляет службу через `service.onSstpFailed()` при выходе в `SstpState.ERROR` и сбрасывает флаг `sstpEnabled`.
 * **`SSLTerminal.kt`**: Отвечает за установку прямого TLS-соединения (`SSLContext.getDefault()`) с SSTP-сервером, выполнение HTTP Duplex (`SSTP_DUPLEX_POST`) и вызов `bridge.service.protect(sock)`.
 * **`IPTerminal.kt`**: Настраивает TUN-интерфейс для PPP/IPCP сеанса SSTP и маршрутизацию.
 * **`SstpClient.kt`** & **`client/ppp/auth/`**: Управляют рукопожатием SSTP, LCP-согласованием и аутентификацией (`MSCHAPv2`, `PAP`, `EAP-MSCHAPv2`).
@@ -97,10 +108,10 @@
 ### 3.3. Модуль Пользовательского Интерфейса (`app/src/main/java/app/zapretmobile/ui`)
 
 * **`MainScreen.kt`**: Главный экран.
-  * Содержит симметричные переключатели режимов трафика: **VPN** (слева) и **Запрет** (справа) относительно центральной кнопки питания Запрета DPI.
+  * Содержит симметричные переключатели режимов трафика: **VPN** (слева, вызов `onSstpMode`) и **Запрет** (справа, вызов `onMode`) относительно центральной кнопки питания Запрета DPI (`PowerButton`).
   * Верхняя панель содержит иконку **Ключ** (SSTP VPN, подсвечивается только при активности или подключении `sstpRunning || (sstpEnabled && sstpState != DISCONNECTED && sstpState != ERROR)`), иконку **Telegram** (Прокси) и **Шестерёнку** (Настройки).
   * Выводит точный человекочитаемый статус подключения и компактные детали ошибок.
-* **`SettingsScreen.kt`**: Экран настроек с секциями для учетных данных SSTP сервера, протокола авторизации, управления Telegram-прокси и доступа к системным логам.
+* **`SettingsScreen.kt`**: Экран настроек с секциями для учетных данных SSTP сервера, протокола авторизации, управления Telegram-прокси и доступа к системным логам. Включает `BackHandler` для обязательного сохранения реквизитов при любом выходе из экрана.
 * **`AppsScreen.kt` & `SitesScreen.kt`**: Экраны списков исключений/белых списков с вкладками **Запрет (DPI)** и **SSTP VPN** и удобными переключателями режимов («Черный список» / «Белый список»).
 
 ---

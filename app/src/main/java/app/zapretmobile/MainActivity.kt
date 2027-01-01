@@ -71,18 +71,29 @@ class MainActivity : ComponentActivity() {
                         selectedProfile = selectedProfile,
                         onProfileChange = { Settings.setProfile(it); applyIfRunning() },
                         onMode = { Settings.setMode(it); applyIfRunning() },
+                        onSstpMode = { Settings.setSstpMode(it); applyIfRunning() },
                         onOpenApps = { isVpnTabForAppsOrSites = false; screen = Screen.APPS },
                         onOpenSites = { isVpnTabForAppsOrSites = false; screen = Screen.SITES },
                         onOpenSettings = { screen = Screen.SETTINGS },
                         onToggleZapret = {
                             val nextZapret = !zapretActive
                             ZapretVpnService.setZapretEnabled(nextZapret)
-                            if (ZapretVpnService.running.value) {
-                                applyIfRunning()
-                            } else if (nextZapret || Settings.sstpEnabled.value) {
-                                requestStart()
-                            } else {
+                            val sstpEnabled = Settings.sstpEnabled.value
+                            if (!nextZapret && !sstpEnabled) {
                                 stopVpn()
+                            } else if (ZapretVpnService.running.value) {
+                                val (sstpChanged, _) = Settings.consumePendingChangesTypes()
+                                val action = if (sstpChanged) ZapretVpnService.ACTION_RESTART else ZapretVpnService.ACTION_UPDATE_ZAPRET
+                                startService(Intent(this, ZapretVpnService::class.java).setAction(action))
+                            } else if (nextZapret && mode == app.zapretmobile.ui.Mode.ALLOW && Settings.appsOnly.value.isEmpty() && Settings.sitesOnly.value.isEmpty() && !sstpEnabled) {
+                                android.widget.Toast.makeText(
+                                    this,
+                                    "Для включения в режиме «Белый список» добавьте приложения или сайты",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                                ZapretVpnService.setZapretEnabled(false)
+                            } else {
+                                requestStart()
                             }
                         },
                         onToggleSstp = {
@@ -98,12 +109,15 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 val nextSstp = !Settings.sstpEnabled.value
                                 Settings.setSstpEnabled(nextSstp)
-                                if (ZapretVpnService.running.value) {
-                                    applyIfRunning()
-                                } else if (nextSstp || zapretActive) {
-                                    requestStart()
-                                } else {
+                                val zapretActive = ZapretVpnService.zapretEnabled.value
+                                if (!nextSstp && !zapretActive) {
                                     stopVpn()
+                                } else if (ZapretVpnService.running.value) {
+                                    val (sstpChanged, _) = Settings.consumePendingChangesTypes()
+                                    val action = if (sstpChanged) ZapretVpnService.ACTION_RESTART else ZapretVpnService.ACTION_UPDATE_ZAPRET
+                                    startService(Intent(this, ZapretVpnService::class.java).setAction(action))
+                                } else {
+                                    requestStart()
                                 }
                             }
                         },

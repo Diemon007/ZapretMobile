@@ -169,8 +169,11 @@ object Settings {
     }
 
     fun setSstpEnabled(enabled: Boolean) {
-        _sstpEnabled.value = enabled
-        sp?.edit()?.putBoolean("sstp_enabled", enabled)?.apply()
+        if (_sstpEnabled.value != enabled) {
+            _sstpEnabled.value = enabled
+            markSstpChanged()
+            sp?.edit()?.putBoolean("sstp_enabled", enabled)?.apply()
+        }
     }
 
     fun setSstpMode(m: Mode) {

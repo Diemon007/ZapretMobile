@@ -338,7 +338,10 @@ class ZapretVpnService : VpnService() {
         val running: StateFlow<Boolean> = _running
 
         fun setZapretEnabled(enabled: Boolean) {
-            _zapretEnabled.value = enabled
+            if (_zapretEnabled.value != enabled) {
+                _zapretEnabled.value = enabled
+                Settings.markZapretChanged()
+            }
         }
     }
 }

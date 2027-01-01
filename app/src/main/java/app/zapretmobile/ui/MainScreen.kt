@@ -42,6 +42,7 @@ fun MainScreen(
     selectedProfile: BypassProfile,
     onProfileChange: (BypassProfile) -> Unit,
     onMode: (Mode) -> Unit,
+    onSstpMode: (Mode) -> Unit,
     onOpenApps: () -> Unit,
     onOpenSites: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -139,7 +140,7 @@ fun MainScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("VPN", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
-                ModeSwitch(sstpMode) { Settings.setSstpMode(it) }
+                ModeSwitch(sstpMode, onSstpMode)
             }
 
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

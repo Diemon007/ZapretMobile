@@ -86,6 +86,11 @@ fun SettingsScreen(
         Settings.setSstpAutoFallback(autoFallbackChecked)
     }
 
+    androidx.activity.compose.BackHandler {
+        saveSstpCredentials()
+        onBack()
+    }
+
     Column(
         Modifier
             .fillMaxSize()
