@@ -89,12 +89,12 @@ class ZapretVpnService : VpnService() {
             val runZapret = _zapretEnabled.value
             if (runZapret) {
                 Dbg.log("VPN", "SSTP сбоил. Авто-переключение на Запрет DPI.")
-                sstpManager?.stop()
+                sstpManager?.stop(userInitiated = false)
                 sstpManager = null
                 startByeDpiVpn()
             } else {
                 Dbg.log("VPN", "SSTP сбоил, Запрет DPI выключен. Остановка VPN.")
-                stopVpn()
+                stopVpn(userInitiated = false)
             }
         }
     }
@@ -270,10 +270,10 @@ class ZapretVpnService : VpnService() {
         }
     }
 
-    private fun teardown() {
+    private fun teardown(userInitiated: Boolean = true) {
         alive = false
         gen++
-        sstpManager?.stop()
+        sstpManager?.stop(userInitiated)
         sstpManager = null
         runCatching { TProxyService.TProxyStopService() }
         runner.stop()
@@ -281,25 +281,26 @@ class ZapretVpnService : VpnService() {
         tun = null
     }
 
-    private fun stopVpn() {
-        Dbg.log("VPN", "остановка")
-        teardown()
+    private fun stopVpn(userInitiated: Boolean = true) {
+        Dbg.log("VPN", "остановка (userInitiated=$userInitiated)")
+        teardown(userInitiated)
         _running.value = false
         _zapretEnabled.value = false
         Settings.setSstpEnabled(false)
-        SstpManager.updateState(null, SstpState.DISCONNECTED, null)
+        if (userInitiated) {
+            SstpManager.resetState()
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    override fun onRevoke() = stopVpn()
+    override fun onRevoke() = stopVpn(userInitiated = true)
 
     override fun onDestroy() {
-        teardown()
+        teardown(userInitiated = false)
         _running.value = false
         _zapretEnabled.value = false
         Settings.setSstpEnabled(false)
-        SstpManager.updateState(null, SstpState.DISCONNECTED, null)
         scope.cancel()
         super.onDestroy()
     }

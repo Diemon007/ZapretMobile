@@ -51,6 +51,12 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
             if (instanceId != null && instanceId != activeInstanceId) {
                 return
             }
+            if (newState == SstpState.CONNECTING) {
+                _lastError.value = null
+            }
+            if (instanceId != null && _state.value == SstpState.ERROR && (newState == SstpState.DISCONNECTED || newState == SstpState.DISCONNECTING)) {
+                return
+            }
             _state.value = newState
             if (errorText != null) {
                 _lastError.value = errorText
@@ -59,6 +65,11 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
             if (newState == SstpState.ERROR && !isStopping) {
                 Settings.setSstpEnabled(false)
             }
+        }
+
+        fun resetState() {
+            _state.value = SstpState.DISCONNECTED
+            _lastError.value = null
         }
     }
 
@@ -245,14 +256,16 @@ class SstpManager(private val service: ZapretVpnService, private val builder: Vp
         return if (!supplement.isNullOrEmpty()) "$baseMsg\nДетали: $supplement" else baseMsg
     }
 
-    fun stop() {
+    fun stop(userInitiated: Boolean = false) {
         if (instanceId == activeInstanceId) {
             isStopping = true
-            updateState(instanceId, SstpState.DISCONNECTING, null)
+            if (userInitiated || _state.value != SstpState.ERROR) {
+                updateState(instanceId, SstpState.DISCONNECTING, null)
+            }
         }
         kill(false) {
             sstpClient?.sendLastPacket(SSTP_MESSAGE_TYPE_CALL_DISCONNECT)
-            if (instanceId == activeInstanceId) {
+            if (instanceId == activeInstanceId && (userInitiated || _state.value != SstpState.ERROR)) {
                 updateState(instanceId, SstpState.DISCONNECTED, null)
             }
         }

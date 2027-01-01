@@ -134,6 +134,8 @@ fun MainScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        val context = androidx.compose.ui.platform.LocalContext.current
+
         // Статус Запрет DPI и компактный статус SSTP VPN
         Text(
             if (running) "Запрет DPI: ${selectedProfile.name}" else "Запрет DPI: Выключен",
@@ -143,17 +145,18 @@ fun MainScreen(
             textAlign = TextAlign.Center
         )
         Text(
-            when (sstpState) {
+            text = when (sstpState) {
                 SstpState.CONNECTED -> "SSTP VPN: Подключено"
                 SstpState.CONNECTING, SstpState.DISCONNECTING -> "SSTP VPN: Подключение..."
                 SstpState.ERROR -> {
                     val err = lastError ?: "Ошибка"
                     val shortErr = when {
                         err.contains("Неверный адрес") || err.contains("Unknown host") -> "Неверный адрес сервера"
+                        err.contains("Сервер недоступен") || err.contains("refused") -> "Сервер недоступен"
                         err.contains("Таймаут") || err.contains("Timeout") -> "Таймаут соединения"
-                        err.contains("логин или пароль") -> "Неверный логин или пароль"
-                        err.contains("сертификат") -> "Ошибка SSL-сертификата"
-                        else -> "Ошибка подключения"
+                        err.contains("логин или пароль") || err.contains("аутентификаци") || err.contains("авторизаци") -> "Неверный логин или пароль"
+                        err.contains("сертификат") || err.contains("SSL") || err.contains("cert") -> "Ошибка SSL-сертификата"
+                        else -> err.lineSequence().firstOrNull()?.take(40) ?: "Ошибка подключения"
                     }
                     "SSTP VPN: $shortErr"
                 }
@@ -162,7 +165,12 @@ fun MainScreen(
             color = if (sstpRunning) Green else if (sstpState == SstpState.ERROR) Color(0xFFFF8A80) else TextDim,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = if (sstpState == SstpState.ERROR && !lastError.isNullOrEmpty()) {
+                Modifier.clickable {
+                    android.widget.Toast.makeText(context, lastError, android.widget.Toast.LENGTH_LONG).show()
+                }
+            } else Modifier
         )
 
         Spacer(Modifier.height(20.dp))
@@ -254,7 +262,6 @@ fun MainScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        val context = androidx.compose.ui.platform.LocalContext.current
         val pInfo = remember {
             try {
                 context.packageManager.getPackageInfo(context.packageName, 0)
